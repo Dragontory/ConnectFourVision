@@ -6,11 +6,14 @@ from connect_four_vision.engine import (
     ColumnFullError,
     ConnectFour,
     GameOverError,
+    InvalidBoardError,
     InvalidColumnError,
     Move,
     NothingToUndoError,
     Player,
     Status,
+    four_in_a_row_cells,
+    side_to_move,
 )
 from connect_four_vision.examples import EXAMPLE_MOVES
 
@@ -219,3 +222,44 @@ def test_example_is_legal_and_still_in_progress():
     assert game.status is Status.IN_PROGRESS
     assert len(game.moves) == len(EXAMPLE_MOVES)
     assert game.current_player is RED
+
+
+# ------------------------------------------------------------ board snapshots
+
+
+def test_side_to_move_follows_piece_counts():
+    assert side_to_move(ConnectFour().board) is RED
+    assert side_to_move(ConnectFour.from_moves([3]).board) is YELLOW
+    assert side_to_move(ConnectFour.from_moves([3, 3]).board) is RED
+
+
+def test_side_to_move_rejects_impossible_boards():
+    floating = [list(row) for row in ConnectFour().board]
+    floating[BOTTOM - 1][2] = RED
+    with pytest.raises(InvalidBoardError, match="Column 3 has a piece floating"):
+        side_to_move(floating)
+
+    yellow_first = [list(row) for row in ConnectFour().board]
+    yellow_first[BOTTOM][0] = YELLOW
+    with pytest.raises(InvalidBoardError, match="found 0 red and 1 yellow"):
+        side_to_move(yellow_first)
+
+    two_extra_red = [list(row) for row in ConnectFour().board]
+    two_extra_red[BOTTOM][0] = two_extra_red[BOTTOM][1] = RED
+    with pytest.raises(InvalidBoardError, match="found 2 red and 0 yellow"):
+        side_to_move(two_extra_red)
+
+    with pytest.raises(InvalidBoardError, match="6 rows of 7 cells"):
+        side_to_move([[None] * COLUMNS] * ROWS + [[None] * COLUMNS])
+
+    bad_value = [list(row) for row in ConnectFour().board]
+    bad_value[BOTTOM][0] = "red"  # a plain string, not a Player
+    with pytest.raises(InvalidBoardError, match="not a valid cell"):
+        side_to_move(bad_value)
+
+
+def test_four_in_a_row_cells_matches_the_game_result():
+    game = ConnectFour.from_moves([0, 1, 1, 2, 2, 3, 2, 3, 3, 6, 3])  # rising diagonal
+    assert four_in_a_row_cells(game.board) == game.winning_cells
+    assert four_in_a_row_cells(ConnectFour.from_moves(EXAMPLE_MOVES).board) == ()
+    assert four_in_a_row_cells(ConnectFour.from_moves(DRAW_MOVES).board) == ()

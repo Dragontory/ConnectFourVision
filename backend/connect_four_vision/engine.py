@@ -15,7 +15,7 @@ Conventions
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
@@ -54,6 +54,7 @@ class Move:
 
 
 Cell = tuple[int, int]  # (row, column)
+Grid = Sequence[Sequence[Player | None]]  # rows top-down, as returned by ConnectFour.board
 
 
 class ConnectFourError(Exception):
@@ -89,6 +90,10 @@ class NothingToUndoError(ConnectFourError):
         super().__init__("There are no moves to undo.")
 
 
+class InvalidBoardError(ConnectFourError):
+    """A board snapshot that cannot occur in a game where Red moves first."""
+
+
 # Directions as (row step, column step). Each line is scanned both ways.
 _DIRECTIONS: tuple[tuple[int, int], ...] = (
     (0, 1),  # horizontal
@@ -96,6 +101,59 @@ _DIRECTIONS: tuple[tuple[int, int], ...] = (
     (1, 1),  # diagonal: top-left to bottom-right
     (1, -1),  # diagonal: top-right to bottom-left
 )
+
+
+def side_to_move(board: Grid) -> Player:
+    """Check a board snapshot and return the player whose turn it is.
+
+    Checks the shape, the cell values, gravity (no piece above an empty hole)
+    and the piece counts (Red moves first, so Red has as many pieces as Yellow
+    or one more). It does not check whether a game is already over; use
+    :func:`four_in_a_row_cells` for that. Raises :class:`InvalidBoardError`.
+    """
+    if len(board) != ROWS or any(len(row) != COLUMNS for row in board):
+        raise InvalidBoardError(f"A board must have {ROWS} rows of {COLUMNS} cells.")
+    counts = {Player.RED: 0, Player.YELLOW: 0}
+    for column in range(COLUMNS):
+        seen_piece = False
+        for row in range(ROWS):  # top-down
+            cell = board[row][column]
+            if cell is None:
+                if seen_piece:
+                    raise InvalidBoardError(
+                        f"Column {column + 1} has a piece floating above an empty hole."
+                    )
+            elif isinstance(cell, Player):
+                seen_piece = True
+                counts[cell] += 1
+            else:
+                raise InvalidBoardError(f"{cell!r} is not a valid cell; expected red, yellow or empty.")
+    red, yellow = counts[Player.RED], counts[Player.YELLOW]
+    if red == yellow:
+        return Player.RED
+    if red == yellow + 1:
+        return Player.YELLOW
+    raise InvalidBoardError(
+        f"Red moves first, so Red must have as many pieces as Yellow or one more "
+        f"(found {red} red and {yellow} yellow)."
+    )
+
+
+def four_in_a_row_cells(board: Grid) -> tuple[Cell, ...]:
+    """Every cell that is part of a line of four or more of one colour, sorted."""
+    cells: set[Cell] = set()
+    for row in range(ROWS):
+        for column in range(COLUMNS):
+            player = board[row][column]
+            if player is None:
+                continue
+            for d_row, d_col in _DIRECTIONS:
+                line = [(row + i * d_row, column + i * d_col) for i in range(CONNECT)]
+                if all(
+                    0 <= r < ROWS and 0 <= c < COLUMNS and board[r][c] is player for r, c in line
+                ):
+                    cells.update(line)
+    return tuple(sorted(cells))
 
 
 class ConnectFour:

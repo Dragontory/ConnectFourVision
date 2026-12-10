@@ -1,8 +1,10 @@
 """Local web API for the React interface.
 
-A thin layer over :mod:`connect_four_vision.engine`: it keeps one game in
-memory, turns engine errors into HTTP errors, and returns the full game state
-after every request so the UI never has to reproduce the rules.
+A thin layer over :mod:`connect_four_vision.engine` and
+:mod:`connect_four_vision.coach`. It keeps one game in memory, turns engine
+errors into HTTP errors, and returns the full game state after every request so
+the UI never has to reproduce the rules. The coach endpoint is stateless: it
+analyses whatever board it is sent.
 
 Run from the repository root (see README.md)::
 
@@ -12,14 +14,25 @@ Run from the repository root (see README.md)::
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from . import __version__
-from .engine import COLUMNS, ROWS, ConnectFour, ConnectFourError, Player, Status
-from .examples import EXAMPLE_MOVES
+from . import __version__, coach
+from .coach_service import CoachService
+from .engine import (
+    COLUMNS,
+    ROWS,
+    ConnectFour,
+    ConnectFourError,
+    GameOverError,
+    InvalidBoardError,
+    Player,
+    Status,
+)
+from .examples import COACH_EXAMPLE_MOVES, EXAMPLE_MOVES
 
 
 class MoveRequest(BaseModel):
@@ -64,6 +77,80 @@ def game_state(game: ConnectFour) -> GameState:
     )
 
 
+class CoachRequest(BaseModel):
+    board: list[list[Player | None]] = Field(
+        description="Rows top-down, as in GameState.board. The side to move is worked out "
+        "from the piece counts (Red moves first)."
+    )
+    time_budget_ms: int = Field(
+        default=1000, ge=0, le=10_000, description="Thinking time in milliseconds (0-10000)."
+    )
+
+
+class CoachMoveOut(BaseModel):
+    column: int = Field(description="0-based column index (0-6).")
+    rank: int = Field(description="1 is the recommendation.")
+    outcome: coach.Outcome = Field(
+        description="win/loss/draw are proven; estimate is a heuristic score; "
+        "unsearched means only the immediate-win checks ran."
+    )
+    proven: bool
+    score: int | None = Field(
+        description=f"From the mover's point of view. |score| >= {coach.MATE} is a proven "
+        "win or loss; anything else is a heuristic estimate, not a probability."
+    )
+    ends_on_move: int | None = Field(
+        description="For a proven win or loss: the move number on which the winning piece is played."
+    )
+    wins_now: bool
+    blocks_win: bool
+    opponent_wins_after: list[int] = Field(
+        description="0-based columns where the opponent could win immediately after this move."
+    )
+    explanation: list[str] = Field(description="Facts the search can back up; columns are 1-7.")
+
+
+class CoachResponse(BaseModel):
+    to_move: Player
+    move_number: int
+    depth: int = Field(
+        description="Moves ahead (both players) of the last fully completed search; "
+        "0 means only the immediate-win checks ran."
+    )
+    stop_reason: coach.StopReason
+    nodes: int
+    elapsed_ms: int
+    time_budget_ms: int
+    moves: list[CoachMoveOut] = Field(description="Every legal column, best first.")
+
+
+def coach_response(analysis: coach.Analysis, time_budget_ms: int) -> CoachResponse:
+    return CoachResponse(
+        to_move=analysis.to_move,
+        move_number=analysis.move_number,
+        depth=analysis.depth,
+        stop_reason=analysis.stop_reason,
+        nodes=analysis.nodes,
+        elapsed_ms=round(analysis.elapsed * 1000),
+        time_budget_ms=time_budget_ms,
+        moves=[
+            CoachMoveOut(
+                column=m.column,
+                rank=m.rank,
+                outcome=m.outcome,
+                proven=m.proven,
+                score=m.score,
+                ends_on_move=m.ends_on_move,
+                wins_now=m.wins_now,
+                blocks_win=m.blocks_win,
+                opponent_wins_after=list(m.opponent_wins_after),
+                explanation=list(m.explanation),
+            )
+            for m in analysis.moves
+        ],
+    )
+
+
 class GameSession:
     """The single in-memory game. Endpoints run in a thread pool, hence the lock."""
 
@@ -92,8 +179,17 @@ class GameSession:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Connect Four Vision", version=__version__)
     session = GameSession()
+    coach_service = CoachService()
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        coach_service.warm_up()  # start the coach's worker process with the server
+        yield
+        coach_service.close()
+
+    app = FastAPI(title="Connect Four Vision", version=__version__, lifespan=lifespan)
+    app.state.coach_service = coach_service
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -118,6 +214,22 @@ def create_app() -> FastAPI:
     @app.post("/api/game/example")
     def load_example() -> GameState:
         return session.replace(ConnectFour.from_moves(EXAMPLE_MOVES))
+
+    @app.post("/api/game/coach-example")
+    def load_coach_example() -> GameState:
+        return session.replace(ConnectFour.from_moves(COACH_EXAMPLE_MOVES))
+
+    # A plain `def` endpoint: FastAPI runs it in a thread, which waits while the
+    # search runs in the coach's own process (see coach_service.py).
+    @app.post("/api/coach")
+    def analyze_position(request: CoachRequest) -> CoachResponse:
+        try:
+            analysis = coach_service.analyze(request.board, request.time_budget_ms)
+        except InvalidBoardError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        except GameOverError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return coach_response(analysis, request.time_budget_ms)
 
     return app
 

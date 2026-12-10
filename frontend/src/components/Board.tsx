@@ -5,6 +5,8 @@ import type { GameState } from "../types";
 interface BoardProps {
   game: GameState;
   onDrop: (column: number) => void;
+  /** The coach's top recommendation, or null when the coach has nothing to show. */
+  recommended: number | null;
 }
 
 /** Lowest empty row in a column (rows are top-down), or -1 when the column is full. */
@@ -15,7 +17,7 @@ function landingRow(game: GameState, column: number): number {
   return -1;
 }
 
-export function Board({ game, onDrop }: BoardProps) {
+export function Board({ game, onDrop, recommended }: BoardProps) {
   const turn = game.current_player;
   const winning = new Set(game.winning_cells.map(([row, column]) => `${row},${column}`));
   const last = game.moves.at(-1);
@@ -28,7 +30,9 @@ export function Board({ game, onDrop }: BoardProps) {
     <div className="board-frame">
       <div className="column-labels" aria-hidden="true">
         {columns.map((column) => (
-          <span key={column}>{columnLabel(column)}</span>
+          <span key={column} className={column === recommended ? "column-label--recommended" : undefined}>
+            {columnLabel(column)}
+          </span>
         ))}
       </div>
       <div
@@ -42,7 +46,8 @@ export function Board({ game, onDrop }: BoardProps) {
           const landing = landingRow(game, column);
           const label =
             `Column ${columnLabel(column)}` +
-            (playable ? `: drop a ${playerName(turn)} piece` : landing === -1 ? " (full)" : "");
+            (playable ? `: drop a ${playerName(turn)} piece` : landing === -1 ? " (full)" : "") +
+            (column === recommended ? ". Coach's top recommendation" : "");
           return (
             <button
               key={column}
@@ -59,6 +64,7 @@ export function Board({ game, onDrop }: BoardProps) {
                 if (last && last.row === row && last.column === column) classes.push("piece--last");
                 return (
                   <span key={row} className={`cell${row === landing ? " cell--landing" : ""}`}>
+                    {row === landing && column === recommended && <span className="coach-marker" />}
                     {piece && (
                       <span
                         key={piece}
