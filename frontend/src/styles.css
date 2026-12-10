@@ -1,0 +1,331 @@
+:root {
+  --red: #e63946;
+  --red-light: #ff8a92;
+  --red-dark: #a91d2a;
+  --yellow: #ffc83d;
+  --yellow-light: #ffe7a3;
+  --yellow-dark: #c98f00;
+  --board: #1e4fd6;
+  --board-dark: #173da8;
+  --page: #f3f5fa;
+  --hole: #e4e9f5;
+  --text: #1b2333;
+  --muted: #5b6579;
+  --border: #d5dbe8;
+  --cell: clamp(40px, 10.5vw, 68px);
+
+  color: var(--text);
+  background: var(--page);
+  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.45;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+}
+
+.app {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.app-header p {
+  margin: 4px 0 20px;
+  color: var(--muted);
+}
+
+.layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  align-items: flex-start;
+}
+
+.loading {
+  color: var(--muted);
+}
+
+.alert {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid #f1b6bb;
+  border-radius: 8px;
+  background: #fdecee;
+  color: #7a1520;
+}
+
+/* ---------------------------------------------------------------- board */
+
+.column-labels {
+  display: grid;
+  grid-template-columns: repeat(7, var(--cell));
+  padding: 0 calc(var(--cell) * 0.15) 6px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(7, var(--cell));
+  padding: calc(var(--cell) * 0.15);
+  border-radius: 14px;
+  background: var(--board);
+  box-shadow:
+    inset 0 -6px 0 var(--board-dark),
+    0 8px 24px rgb(30 79 214 / 0.25);
+  overflow: hidden; /* clips pieces while they fall in */
+}
+
+.column {
+  display: grid;
+  grid-template-rows: repeat(6, var(--cell));
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.column[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.column:not([aria-disabled="true"]):hover,
+.column:focus-visible {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.column:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+}
+
+.cell {
+  position: relative;
+}
+
+/* The hole in the board. */
+.cell::before,
+.cell--landing::after {
+  content: "";
+  position: absolute;
+  inset: 10%;
+  border-radius: 50%;
+}
+
+.cell::before {
+  background: var(--hole);
+  box-shadow: inset 0 3px 6px rgb(0 0 0 / 0.35);
+}
+
+/* Preview of where the next piece will land. */
+.cell--landing::after {
+  background: var(--turn);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.column:not([aria-disabled="true"]):hover .cell--landing::after,
+.column:not([aria-disabled="true"]):focus-visible .cell--landing::after {
+  opacity: 0.45;
+}
+
+.piece {
+  position: absolute;
+  inset: 10%;
+  z-index: 1;
+  border-radius: 50%;
+  animation: drop calc(120ms + var(--fall) * 45ms) cubic-bezier(0.5, 0, 1, 1);
+  transition: opacity 0.3s;
+}
+
+.piece--red {
+  background: radial-gradient(circle at 35% 30%, var(--red-light), var(--red) 55%, var(--red-dark));
+}
+
+.piece--yellow {
+  background: radial-gradient(circle at 35% 30%, var(--yellow-light), var(--yellow) 55%, var(--yellow-dark));
+}
+
+/* Last move: a small dark dot in the centre. */
+.piece--last::before {
+  content: "";
+  position: absolute;
+  inset: 40%;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.3);
+}
+
+/* Winning line: a bright ring, and every other piece fades. */
+.board--won .piece:not(.piece--win) {
+  opacity: 0.35;
+}
+
+.piece--win::after {
+  content: "";
+  position: absolute;
+  inset: -7%;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 12px 3px rgb(255 255 255 / 0.85);
+  animation: pulse 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes drop {
+  from {
+    transform: translateY(calc(var(--fall) * var(--cell) * -1));
+  }
+}
+
+@keyframes pulse {
+  to {
+    transform: scale(1.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piece,
+  .piece--win::after {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------- panel */
+
+.panel {
+  flex: 1 1 260px;
+  max-width: 380px;
+}
+
+.panel h2 {
+  margin: 22px 0 8px;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.status {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.status strong {
+  font-size: 1.25rem;
+}
+
+.status p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.disc {
+  flex: none;
+  display: inline-block;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  box-shadow: inset 0 -3px 0 rgb(0 0 0 / 0.18);
+}
+
+.disc--small {
+  width: 14px;
+  height: 14px;
+  box-shadow: none;
+}
+
+.disc--red {
+  background: var(--red);
+}
+
+.disc--yellow {
+  background: var(--yellow);
+}
+
+.disc--empty {
+  background: var(--hole);
+  border: 2px dashed var(--muted);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.controls button,
+.alert button {
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.controls button:hover:not(:disabled),
+.alert button:hover:not(:disabled) {
+  border-color: var(--board);
+  color: var(--board);
+}
+
+.controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.moves {
+  max-height: 240px;
+  margin: 0;
+  padding: 6px 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  list-style: none;
+  font-size: 0.92rem;
+}
+
+.moves li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 14px;
+}
+
+.moves__number {
+  min-width: 2.2em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.moves-empty {
+  margin: 0;
+  color: var(--muted);
+}

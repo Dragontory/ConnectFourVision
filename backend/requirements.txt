@@ -1,0 +1,10 @@
+# Backend dependencies (Python 3.11+). Install from the repository root with:
+#   .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+
+# Web API
+fastapi==0.167.0
+uvicorn==0.56.0
+
+# Tests
+pytest==9.2.0
+httpx2==2.18.1  # used by FastAPI's TestClient
