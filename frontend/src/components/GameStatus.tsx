@@ -31,10 +31,10 @@ export function GameStatus({ game }: { game: GameState }) {
       <div>
         <strong>{headline}</strong>
         <p>{detail}</p>
-        {game.origin === "photo" && (
+        {(game.origin === "photo" || game.origin === "tracked") && game.first_move_number > 1 && (
           <p className="status__origin">
-            Started from a photo with {game.first_move_number - 1} pieces. Their order is unknown, so
-            Undo stops at the photo.
+            Started from {game.origin === "photo" ? "a photo" : "a tracked position"} with{" "}
+            {game.first_move_number - 1} pieces. Their order is unknown, so Undo stops there.
           </p>
         )}
       </div>

@@ -57,6 +57,7 @@ PIECE_DOMINANCE = 3  # ...and at least 3 times the other piece colour
 EMPTY_SHARE = 0.15  # an empty hole has at most this much red or yellow
 FRAME_SHARE = 0.5  # this much board-blue means the sample probably missed the hole
 EDGE_PIECE_SHARE = 0.25  # this much piece colour in the edge ring of an "empty" hole is suspicious
+TRACKING_PIECE_SHARE = 0.8  # live tracking is stricter: a piece must fill most of the disc
 
 MAX_IMAGE_SIDE = 6000
 
@@ -184,6 +185,19 @@ _DISC_DY, _DISC_DX = _offsets(-1, SAMPLE_RADIUS)
 _RING_DY, _RING_DX = _offsets(*EDGE_RING)
 
 
+_VIEW_CENTRES = np.float32(
+    [[(c + 0.5) * CELL, (r + 0.5) * CELL] for r in range(ROWS) for c in range(COLUMNS)]
+)
+
+
+def sample_points(corners: Sequence[Sequence[float]], image_shape: Sequence[int]) -> list[tuple[float, float]]:
+    """Where each hole's sample is centred in the photo, row by row from the top."""
+    points = check_corners(corners, image_shape)
+    homography = cv2.getPerspectiveTransform(points, _TARGET)
+    mapped = cv2.perspectiveTransform(_VIEW_CENTRES.reshape(-1, 1, 2), np.linalg.inv(homography))
+    return [(float(x), float(y)) for x, y in mapped.reshape(-1, 2)]
+
+
 def rectify(image: np.ndarray, corners: Sequence[Sequence[float]]) -> tuple[np.ndarray, np.ndarray]:
     """Warp the board to a front-facing view. Returns (view, homography photo -> view)."""
     points = check_corners(corners, image.shape)
@@ -254,9 +268,7 @@ def read_board(image: np.ndarray, corners: Sequence[Sequence[float]]) -> BoardRe
     hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
     rgb = cv2.cvtColor(view, cv2.COLOR_BGR2RGB)
 
-    view_centres = np.float32(
-        [[(c + 0.5) * CELL, (r + 0.5) * CELL] for r in range(ROWS) for c in range(COLUMNS)]
-    )
+    view_centres = _VIEW_CENTRES
     photo_centres = cv2.perspectiveTransform(
         view_centres.reshape(-1, 1, 2), np.linalg.inv(homography)
     ).reshape(-1, 2)
@@ -313,3 +325,29 @@ def encode_jpeg_data_url(image: np.ndarray, quality: int = 90) -> str:
     if not ok:
         raise VisionError("Could not encode the image.")
     return "data:image/jpeg;base64," + base64.b64encode(encoded.tobytes()).decode("ascii")
+
+
+def tracking_labels(
+    reading: BoardReading, min_piece_share: float = TRACKING_PIECE_SHARE
+) -> list[list[Player | None | str]]:
+    """Labels for the live tracker: a player, None (empty) or "uncertain".
+
+    Stricter than a photo reading: a piece must fill at least
+    ``min_piece_share`` of the sampled disc, so that a hand or a sleeve of
+    roughly the right colour reads as uncertain rather than as a piece.
+    """
+    labels: list[list[Player | None | str]] = []
+    for row in range(ROWS):
+        line: list[Player | None | str] = []
+        for column in range(COLUMNS):
+            cell = reading.cell(row, column)
+            if cell.label is CellLabel.RED and cell.red < min_piece_share:
+                line.append(CellLabel.UNCERTAIN.value)
+            elif cell.label is CellLabel.YELLOW and cell.yellow < min_piece_share:
+                line.append(CellLabel.UNCERTAIN.value)
+            elif cell.label is CellLabel.UNCERTAIN:
+                line.append(CellLabel.UNCERTAIN.value)
+            else:
+                line.append(cell.label.player)
+        labels.append(line)
+    return labels

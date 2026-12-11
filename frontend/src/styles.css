@@ -214,8 +214,13 @@ button {
   inset: 10%;
   z-index: 1;
   border-radius: 50%;
-  animation: drop calc(120ms + var(--fall) * 45ms) cubic-bezier(0.5, 0, 1, 1);
   transition: opacity 0.3s;
+}
+
+/* Only the newest piece falls in. (Animating every piece would replay them all
+   whenever a hidden tab is shown again.) */
+.piece--last {
+  animation: drop calc(120ms + var(--fall) * 45ms) cubic-bezier(0.5, 0, 1, 1);
 }
 
 .piece--red {
@@ -263,7 +268,7 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .piece,
+  .piece--last,
   .piece--win::after {
     animation: none;
   }
@@ -1032,4 +1037,264 @@ button.primary:hover:not(:disabled) {
 
 .accept__coach input {
   margin-right: 6px;
+}
+
+/* ---------------------------------------------------------------- live tracking */
+
+.track {
+  --uncertain: #ea580c;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.track__layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.track__camera {
+  flex: 1 1 380px;
+  min-width: 0;
+  padding: 14px clamp(10px, 3vw, 16px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.track__header {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--board);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.video-frame {
+  position: relative;
+  line-height: 0;
+}
+
+/* Behind a still picture: invisible, but still rendered so frames can be drawn from it. */
+.video-frame--behind {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.video-frame video {
+  width: 100%;
+  border-radius: 8px;
+  background: #222;
+}
+
+.video-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.video-overlay__dot {
+  stroke: #111;
+  fill: #fff;
+}
+
+.video-overlay__dot.sample-dot--red {
+  fill: var(--red);
+}
+
+.video-overlay__dot.sample-dot--yellow {
+  fill: var(--yellow);
+}
+
+.video-overlay__dot.sample-dot--uncertain {
+  fill: var(--uncertain);
+}
+
+.track__progress {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.track__progress progress {
+  flex: 1;
+}
+
+.track__calibrate {
+  margin-top: 12px;
+}
+
+.track__calibrate h2 {
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+}
+
+.still-time {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 0.9rem;
+}
+
+.still-time input {
+  flex: 1;
+}
+
+.track__panel {
+  --cell: clamp(34px, 9vw, 54px); /* a smaller board, so it fits beside the camera */
+  flex: 0 1 420px;
+  min-width: 0;
+}
+
+.track__panel h2 {
+  margin: 22px 0 8px;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.track__panel .controls {
+  margin: 14px 0 0;
+}
+
+.track-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left-width: 5px;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.track-status strong {
+  white-space: nowrap;
+}
+
+.track-status span {
+  flex: 1 1 240px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.track-status button {
+  padding: 6px 12px;
+  border: 1px solid #b91c1c;
+  border-radius: 8px;
+  background: #fff;
+  color: #b91c1c;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.track-status--tracking {
+  border-left-color: #16a34a;
+}
+
+.track-status--waiting {
+  border-left-color: #2563eb;
+}
+
+.track-status--obstructed {
+  border-left-color: #d97706;
+}
+
+.track-status--out_of_sync {
+  border-left-color: #dc2626;
+  background: #fef2f2;
+}
+
+.track-status--paused {
+  border-left-color: #6b7280;
+}
+
+.track-status--game_over {
+  border-left-color: #7c3aed;
+}
+
+.track__notice {
+  margin: -6px 0 14px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 0.9rem;
+}
+
+.resync {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.resync h2 {
+  margin-top: 0;
+}
+
+.resync .editor {
+  margin: 10px 0;
+}
+
+.moves--tracked {
+  max-height: 320px;
+}
+
+.moves .moves__segment {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  margin-top: 4px;
+  padding-top: 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.moves .moves__segment span {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.moves .moves__segment--resync {
+  border-top: 2px dashed #fca5a5;
+}
+
+.moves__time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.track__stats {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
 }

@@ -2,10 +2,10 @@
 
 Point a webcam at a physical Connect Four board, and the app reconstructs the game, lets you replay it, and offers an optional Coach that ranks the best next moves.
 
-> **Status: Iteration 3 of 6 — digital board, Coach mode and photo import.**
-> Camera tracking and replay are not built yet. See [Roadmap](#roadmap).
+> **Status: Iteration 4 of 6 — digital board, Coach mode, photo import and live tracking.**
+> The replay timeline is not built yet. See [Roadmap](#roadmap).
 >
-> Photo reading has been tested only on **synthetic (computer-generated) photos**, not on photos of a real board. See [Testing with your own photo](#testing-with-your-own-photo).
+> Photo reading and tracking have been tested only on **synthetic (computer-generated) images and recordings**, including a fake webcam fed with them. They have not been tested with a real board or a real webcam. See [Testing with your own photo](#testing-with-your-own-photo) and [Testing with a real camera](#testing-with-a-real-camera).
 
 Runs locally on a regular Windows laptop CPU. No accounts, API keys, paid services or GPU.
 
@@ -19,6 +19,7 @@ Runs locally on a regular Windows laptop CPU. No accounts, API keys, paid servic
 - **Undo** takes back the last move, including a winning one. **New game** clears the board. **Load example** loads a short legal opening.
 - **Coach** (optional): ranks every legal column for the player to move, marks the top pick on the board and explains each choice with facts the search can prove. You still choose the move. **Coach example** loads a position where Red must block, so you can check the coach in seconds.
 - **Import photo**: upload a photo of a board (or use the built-in synthetic sample), click the four corner holes, and see the straightened board with every sampled spot marked. Correct any hole, let the app check the position against the rules, then accept it and play on or ask the coach.
+- **Track live**: watch a real game through the webcam, or analyse an uploaded recording (a generated demo recording is built in). The camera picture sits beside the tracked board. A move is recorded only once several frames agree on exactly one legal drop by the player to move. Hands, flicker and repeated frames are ignored. Missed moves pause recording and offer a resync instead of a guess. Every move gets a timestamp.
 
 ## Requirements
 
@@ -38,7 +39,7 @@ Run every command from the repository root. Use two terminals.
 
 ### Terminal 1: backend (FastAPI, port 8000)
 
-First time only (after pulling Iteration 3, run the `pip install` line again: it adds OpenCV and NumPy):
+First time only (Iteration 4 adds no new packages; if you last installed before Iteration 3, run the `pip install` line again: it adds OpenCV and NumPy):
 
 ```powershell
 py -3 -m venv .venv
@@ -208,6 +209,110 @@ A photo shows where the pieces are, not the order in which they were played. So 
 - **Corner clicks** within about a fifth of the hole spacing read correctly. Further off, holes are flagged uncertain ("Check the corner clicks") rather than misread.
 - **Steep angles.** The perspective transform assumes a flat grid. A very oblique view also shows the inside walls of the holes, which may be misread.
 
+## Track a live game
+
+Open the **Track live** tab and choose what to watch:
+
+- **Use camera**: the browser asks for permission the first time (see [Camera permissions](#camera-permissions)).
+- **Upload recording…**: a video of a game, in MP4 (H.264) or WebM.
+- **Use demo recording**: a generated 26-second recording of a 13-move game with hands in the way. It is computer-generated, the page says so, and it needs no camera. Preparing it takes about 20 seconds the first time.
+
+Frames go only to the local backend. Nothing is uploaded or saved.
+
+### 1. Calibrate once
+
+Calibrating works like [importing a photo](#2-click-the-four-corner-holes-in-order): click the centres of the four corner holes, clockwise from the top-left. For a camera, first press **Take a still**. For a recording, pick a frame where the board is clearly visible with the slider.
+
+After the fourth click, a dot appears on every hole. Check that each one sits inside its hole, then press **Start tracking**. These corners are used for **every** frame (fixed calibration), so the camera and the board must stay put. If either moves, press **Recalibrate**: the game recorded so far is kept.
+
+### 2. Play
+
+The camera picture (or the recording) is shown beside the tracked board. Dots on the picture show what each hole reads in the latest frame: white for empty, red or yellow for a piece, orange for unclear.
+
+A move is recorded only when **both** of these hold:
+
+1. **Exactly one legal drop.** One new piece is visible, in the hole a piece dropped into that column would land in, in the colour of the player to move, and every other hole matches the game so far. For tracking, a piece must fill at least 80% of the sampled disc (photos need 50%), so a hand or sleeve of roughly the right colour reads as unclear rather than as a piece.
+2. **Stable.** The same reading appears in **3 frames in a row, spanning at least 0.4 seconds**.
+
+The time recorded with a move is when its piece was first seen. That is seconds into the recording, or seconds since **Start tracking** for a camera.
+
+What does **not** become a move:
+
+| What happens | What the tracker does |
+| --- | --- |
+| A hand or arm in front of the board | The status shows **View blocked**: holes are unclear, or pieces seem to appear in impossible places. Nothing is recorded. Tracking carries on by itself once the view is clear. |
+| A piece falling past the holes | It appears above an empty hole for a frame or two, which is never a legal drop. |
+| Flicker: a frame that misreads, an exposure change or a reflection | One odd frame breaks the run of 3 agreeing frames, so it never counts. Glare on a piece already recorded is tolerated. |
+| Repeated frames: the same image twice, or a timestamp that does not move forward | Skipped. They do not count towards the 3 frames. |
+| A hand resting on the board, hiding a piece | After 0.4 s it reads as "a piece disappeared": **Out of sync**. Nothing is recorded. Remove the hand and tracking resumes. |
+
+### Missed moves and resync
+
+If a steady view shows anything other than the game so far plus one legal drop, the tracker goes **Out of sync** and says why. For example: "2 new pieces appeared at once (columns 4, 5). Moves were missed, and the order they were played in is unknown." Other reasons are a piece of the wrong colour, a piece above an empty hole, a piece gone, or the board cleared. It **never** guesses the order of missed moves.
+
+Press **Resync…** to see the position the camera last saw steadily. Correct any hole, check that the position is legal, choose who moves next if the counts allow either player, and press **Resync from this position**. This starts a new **segment** in the move list:
+
+```text
+Segment 1 · 0:00.4   Started from an empty board.
+  1. Red → column 4                        0:11.9
+Segment 2 · 0:23.1   Resynced: 2 piece(s) appeared without being seen. The order of unseen moves is unknown.
+  1–3. Start position: 3 pieces, order unknown
+  4. Yellow → column 3                      0:29.8
+```
+
+If the board goes back to matching the game (for example, a wrongly dropped piece is taken out again), tracking resumes without a resync. If tracking starts on a board that already has pieces, the same panel offers **Start from this position**.
+
+### Controls
+
+- **Pause / Resume** (camera): frames are ignored while paused. Moves made meanwhile show up as missed moves when you resume. Switching to another tab pauses the camera as well, and coming back resumes it.
+- **Pause analysis / Continue analysis** (recording): a recording is analysed at 5 frames per second of video, as fast as the computer allows. It is read from start to end. Analysis pauses by itself when the board has been out of sync for 2 seconds, so you can resync at that point.
+- **Recalibrate**: click the corners again; the game so far is kept.
+- **Open in Play tab**: copies the tracked position to the Play tab and turns the coach on.
+- **Change source**: stops the camera or closes the recording.
+
+### Camera permissions
+
+- The browser asks once per site. If you blocked it, click the camera icon at the right of the address bar (or the padlock), set Camera to **Allow**, and press **Use camera** again.
+- On Windows, check **Settings → Privacy & security → Camera**: "Camera access" and "Let desktop apps access your camera" must be on.
+- Only one app can use a camera at a time. Close the Camera app, Teams, Zoom and similar before you start.
+- Browsers allow cameras only on secure pages. `http://localhost:5173` counts as secure; opening the app via an IP address such as `http://192.168.x.x:5173` does not.
+- The preview is not mirrored: it shows the board as the camera sees it.
+
+### Lighting and camera tips
+
+- Fix the camera on a stand, books or a tripod, facing the board from the front at about the height of the middle row. Do not hold it.
+- Keep the whole grid in view, with a little margin, and fill as much of the picture as you can.
+- Light the board evenly from the front or from above. Avoid a window behind the board (the board becomes a silhouette) and a single lamp to one side (glare). Turn off flickering lights if the status keeps saying **View blocked**.
+- Put a plain, light background behind the board: empty holes then read as empty.
+- Drop pieces from above and take your hand away. The move is recorded about half a second after the hand clears.
+
+### Running without hardware
+
+- **In the app:** **Use demo recording** needs neither a camera nor a board.
+- **A recording file:** write the same demo to a WebM file and upload it with **Upload recording…**:
+
+  ```powershell
+  Push-Location backend; ..\.venv\Scripts\python.exe -m connect_four_vision.synthetic ..\demo.webm; Pop-Location
+  ```
+
+- **A fake webcam (optional):** Edge and Chrome can play a Y4M file as if it were a webcam. This exercises the camera path end to end. The command writes the demo game with a 10-second empty board at the start, to leave time to calibrate. The file is about 80 MB. The second command opens Edge with a separate profile, so it works even if Edge is already open:
+
+  ```powershell
+  Push-Location backend; ..\.venv\Scripts\python.exe -m connect_four_vision.synthetic ..\camera.y4m; Pop-Location
+  & "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" --user-data-dir="$env:TEMP\cfv-fake-camera" --use-fake-device-for-media-stream --use-file-for-fake-video-capture="$PWD\camera.y4m" http://localhost:5173
+  ```
+
+  Then choose **Track live → Use camera**, take a still and click the corners. If the first moves are played before you press **Start tracking**, the tracker sees pieces already on the board and offers **Start from this position**. The fake camera loops when the file ends, so the board empties and the tracker reports it as out of sync.
+
+### Known limits of tracking
+
+- **No real camera was tested.** Tracking was verified on generated recordings and on a fake webcam that plays generated frames. Real webcams add motion blur, auto-exposure, compression and changing light.
+- **A still hand can still fool it in theory.** A hand of almost exactly a piece's colour, held still for half a second over exactly the next hole of the player to move, would be recorded as a move. The 80% rule, the legal-drop rule and the stability rule make this unlikely, not impossible. If it happens, resync.
+- **No undo while tracking.** Taking a piece back out of the board shows up as out of sync. Resync from the new position.
+- **The camera must not move.** There is no automatic re-alignment; recalibrate instead. A long **View blocked** suggests it after 3 seconds.
+- **Speed.** Reading a 960 × 540 frame took about 8 ms in the backend on a laptop CPU, plus the time to send it from the browser. A camera is sampled at up to 5 frames per second.
+- **One tracking session** per backend. Starting again replaces it.
+
 ## Synthetic fixtures
 
 The automated vision tests and the **Use synthetic sample photo** button use images **drawn by the program**, not photographs. `backend/connect_four_vision/synthetic.py` renders a board with simple shapes: a blue frame, holes with shadowed rims, and shaded pieces with a ridge and a highlight. It then warps the board into a larger "photo":
@@ -215,8 +320,9 @@ The automated vision tests and the **Use synthetic sample photo** button use ima
 - **Views:** `front`, `turned` (camera to the left), `low` (camera below), `rotated` (tilted about 7°) and `far` (small in the frame).
 - **Lighting:** `even`, `dim`, `bright`, `warm`, `cool` and `side` (brightness falling across the photo), plus pixel noise.
 - **Glare:** optional bright reflections on chosen pieces.
+- **Recordings** (`FrameSequence`): a game played move by move at 5 frames per second. Every move has a hand reaching in over the column (light, medium and dark skin tones, with a sleeve) and the piece in mid-fall behind the hand. There are also repeated frames, an exposure dip, a glare flash and a hand resting on the board for 1.6 seconds. The **demo recording** is one of these, saved as a VP8 WebM file, which browsers can play.
 
-Every image is reproducible: the same arguments and seed always give the same pixels. No image files are stored in the repository; the sample photo is drawn when requested.
+Every image is reproducible: the same arguments and seed always give the same pixels. No image or video files are stored in the repository; the sample photo and the demo recording are made when requested.
 
 Measured on synthetic photos only:
 
@@ -226,6 +332,12 @@ Measured on synthetic photos only:
 | Glare on each piece of a 17-piece position, in 3 views (51 cases) | all 51 flagged uncertain, none misread |
 | All four clicks moved inward by 0.25–0.35 of the hole spacing | some holes flagged "Check the corner clicks", none misread |
 | The demo sample photo | 1 uncertain hole (the glare on the yellow piece in column 2); everything else correct |
+| The demo recording, decoded from its WebM file and tracked (132 frames, 13 moves) | all 13 moves recorded exactly once, in order, and the win detected |
+| The demo game in 9 more view and lighting combinations | all 13 moves exactly once every time, with 4 repeated frames skipped in each |
+| Dark hands in dim light, a red sleeve, a yellow sleeve (6-move game each) | no extra or missing moves |
+| The camera off while 3 moves are played | reported as "3 new pieces appeared at once"; nothing guessed; after a resync, the next moves go into segment 2 |
+| In Edge: the demo recording, and a fake webcam playing generated frames, with a pause that misses 2 moves | moves exactly once; the missed moves are reported; the resync works |
+| In Edge: the demo game played in real time through a fake webcam (the Y4M file from [Running without hardware](#running-without-hardware)) | all 13 moves exactly once, then game over |
 
 Synthetic photos are cleaner than real ones: no lens distortion, no motion blur, perfectly uniform pieces, and no reflections from the plastic frame. **Good results here do not show that real photos will work.**
 
@@ -242,6 +354,17 @@ No photos of a physical board were available while building this iteration, so i
 
 If holes are read wrongly, the colour shares shown on hover usually say why. Typical causes are low saturation in dim or coloured light, or a background that is red or yellow. Please report what you find; it will help tune the thresholds in `vision.py`.
 
+## Testing with a real camera
+
+No real webcam and board were available while building tracking. To try yours:
+
+1. Set up the board and camera as in [Lighting and camera tips](#lighting-and-camera-tips). Check that **Import photo** reads a still of the board correctly first. Tracking uses the same reader, with a stricter threshold for pieces.
+2. **Track live → Use camera → Take a still**, click the corners, check that the dots sit in the holes, and press **Start tracking**. Expect **Tracking: Watching for Red's move.**
+3. Play a few moves normally. Each should appear in the move list about half a second after your hand leaves the board.
+4. Hold your hand in front of the board for a few seconds. Expect **View blocked** or **Out of sync**, and nothing recorded. Take it away, and tracking resumes.
+5. Press **Pause**, play two moves, press **Resume**. Expect **Out of sync: 2 new pieces appeared at once**. Then **Resync…** → **Resync from this position**.
+6. Note anything recorded wrongly or missed, with the lighting and camera you used. You can also record the session with your phone and analyse the file with **Upload recording…**.
+
 ## Running the tests
 
 ```powershell
@@ -249,7 +372,7 @@ If holes are read wrongly, the colour shares shown on hover usually say why. Typ
 npm --prefix frontend run build
 ```
 
-The pytest suite covers the rules engine, the coach, photo reading and the API.
+The pytest suite covers the rules engine, the coach, photo reading, live tracking and the API. It takes about a minute, mostly to make the demo recording once.
 
 **Engine**
 
@@ -286,8 +409,25 @@ The pytest suite covers the rules engine, the coach, photo reading and the API.
 - corners in the wrong order, degenerate or outside the photo; files that are not images
 - reproducible rendering
 
+**Tracker** (fed hole labels directly)
+
+- a legal drop recorded once, after 3 agreeing frames spanning at least 0.4 s, with the time it was first seen
+- flicker, repeated frames (the same image, or time not moving forward), hands, falling pieces: never moves
+- glare on a recorded piece tolerated; a hand resting on a piece: out of sync, then resumes
+- missed moves, the wrong colour, a floating piece, a changed colour, a cleared board: out of sync with a reason, nothing guessed
+- resync: new segments, refused for impossible or unchanged positions, Yellow to move on equal counts
+- a non-empty first view needing an explicit start; pause, resume, recalibrate; the hint to recalibrate
+
+**Tracking end to end** (synthetic frames → photo reading → tracker)
+
+- the demo recording decoded from WebM: 13 moves exactly once
+- dark hands in dim light, red and yellow sleeves: no extra moves
+- a resting hand; a camera gap that is resynced, not guessed
+- the Y4M fake-camera writer and the command line
+
 **API**
 
+- tracking through the API: start, frames, repeated frames, frame size checks, pause, resume, recalibrate, resync, the demo video
 - the full photo flow: read the sample photo, correct the glare hole, check, accept, ask the coach
 - position checks and starting from a position, including Yellow to move, a finished position, and refusals
 - the coach endpoint and its error codes
@@ -306,7 +446,9 @@ backend/
     coach.py        Coach search: quick checks, alpha-beta, iterative deepening, explanations.
     coach_service.py  Runs the coach in a worker process; newer requests cancel older ones.
     vision.py       Photo reading: corner checks, perspective rectification, cell sampling and classification.
-    synthetic.py    Draws SYNTHETIC board photos for the tests and the demo sample.
+    tracker.py      Turns per-frame hole labels into moves: stability, one legal drop, segments, resync.
+    tracking.py     A tracking session: fixed calibration + reading each frame + the tracker.
+    synthetic.py    Draws SYNTHETIC photos and recordings (hands, falling pieces, flicker) for tests and demos.
     examples.py     Built-in demo move sequences.
     api.py          FastAPI app holding one in-memory game; a thin layer over the engine, coach and vision.
   tests/            pytest suite for the engine, the coach, photo reading and the API
@@ -317,13 +459,15 @@ frontend/
     App.tsx         Page layout, tabs, actions, keyboard shortcuts
     api.ts          Calls to the backend
     photo.ts        Opens a photo in the browser: upright, scaled down, re-encoded as JPEG
+    frames.ts       Captures video frames, seeks recordings, formats times
     useCoach.ts     Requests analyses; aborts and ignores stale ones
     components/     Board, GameStatus, MoveList, CoachPanel,
-                    PhotoImport, CornerPicker, RectifiedView, BoardEditor
+                    PhotoImport, CornerPicker, RectifiedView, BoardEditor, PositionReview,
+                    TrackView, TrackMoveList
   vite.config.ts    Dev server; forwards /api/* to the backend on 127.0.0.1:8000
 ```
 
-The engine knows nothing about HTTP or React. The coach and the photo import reuse it for legal moves, gravity, turns and outcomes. The vision module only labels holes; the engine decides whether the result is a legal position.
+The engine knows nothing about HTTP or React. The coach, the photo import and the tracker reuse it for legal moves, gravity, turns and outcomes. The vision module only labels holes; the engine decides whether a position is legal, and the tracker decides whether a change is a move.
 
 ### Conventions
 
@@ -334,7 +478,7 @@ The engine knows nothing about HTTP or React. The coach and the photo import reu
 
 ## API
 
-Every `/api/game...` endpoint returns the full game state: board, moves, current player, status, winner, winning cells and legal columns. It also returns `origin` (`new`, `example`, `coach_example` or `photo`), `start_board` (the board before the first listed move) and `first_move_number`.
+Every `/api/game...` endpoint returns the full game state: board, moves, current player, status, winner, winning cells and legal columns. It also returns `origin` (`new`, `example`, `coach_example`, `photo` or `tracked`), `start_board` (the board before the first listed move) and `first_move_number`.
 
 | Method | Path | Body | Effect |
 | --- | --- | --- | --- |
@@ -344,16 +488,23 @@ Every `/api/game...` endpoint returns the full game state: board, moves, current
 | POST | `/api/game/new` | | Empty board |
 | POST | `/api/game/example` | | Load the example opening |
 | POST | `/api/game/coach-example` | | Load the coach example (Red must block) |
-| POST | `/api/game/position` | `{"board": [[...]], "to_move": null}` | Start a game from a position (origin `photo`) |
+| POST | `/api/game/position` | `{"board": [[...]], "to_move": null, "origin": "photo"}` | Start a game from a position (origin `photo` or `tracked`) |
 | POST | `/api/coach` | `{"board": [[...]], "to_move": null, "time_budget_ms": 1000}` | Rank every legal column of the given board; does not change the game |
 | POST | `/api/position/check` | `{"board": [[...]], "to_move": null}` | List rule problems, whose turn it is and the status; changes nothing |
 | POST | `/api/vision/read` | `{"image": "data:image/jpeg;base64,...", "corners": [[x, y], ...]}` | Read a photo: the straightened view as a JPEG, and a label, colour shares, sample point and reason for each of the 42 holes |
 | GET | `/api/vision/sample-photo` | | The synthetic sample photo (JPEG) |
+| GET | `/api/track` | | The tracking state (status `idle` before it starts) |
+| POST | `/api/track/start` | `{"corners": [[x, y], ...], "width": 960, "height": 540, "source": "camera"}` | Start tracking with fixed calibration; replaces any earlier session |
+| POST | `/api/track/frame` | `{"image": "data:image/jpeg;base64,...", "time": 12.4}` | Read one frame (at the calibrated size) and update the tracker |
+| POST | `/api/track/calibrate` | `{"corners": [...], "width": 960, "height": 540}` | New corners; the game so far is kept |
+| POST | `/api/track/pause`, `/api/track/resume` | | Ignore frames, or start watching again |
+| POST | `/api/track/resync` | `{"board": [[...]], "to_move": null}` | Start a new history segment from a confirmed position |
+| GET | `/api/track/demo-video` | | The synthetic demo recording (WebM) |
 | GET | `/api/health` | | Liveness check |
 
 Boards are rows top-down, with `null` for empty and `"red"`/`"yellow"` for pieces. `to_move` is optional. It matters only when both colours have the same number of pieces; otherwise the counts decide, and a conflicting `to_move` is reported as a problem. `corners` are the centres of the top-left, top-right, bottom-right and bottom-left holes, in photo pixels.
 
-The coach, position-check and photo-reading endpoints are stateless. A move the rules forbid, such as a full column, a finished game or nothing to undo, returns **409** with a readable `detail`. So does asking the coach about a finished game. A malformed request returns **422**, as do an impossible board (floating piece, wrong piece counts), an unreadable image and bad corners. Requests over 32 MB return **413**. Interactive docs are at http://127.0.0.1:8000/docs while the backend runs.
+Every `/api/track...` endpoint returns the tracking state: status, message, the current segment's game, all segments with timestamped moves, the latest frame's labels, the latest steady reading (for a resync) and the calibration with every sample point. The coach, position-check and photo-reading endpoints are stateless. A move the rules forbid, such as a full column, a finished game or nothing to undo, returns **409** with a readable `detail`. So does asking the coach about a finished game. A malformed request returns **422**, as do an impossible board (floating piece, wrong piece counts), an unreadable image, bad corners and a frame of the wrong size. Tracking calls before **start** return **409**, as does a resync to the position already recorded. Requests over 32 MB return **413**. Interactive docs are at http://127.0.0.1:8000/docs while the backend runs.
 
 ## Troubleshooting
 
@@ -370,6 +521,12 @@ The coach, position-check and photo-reading endpoints are stateless. A move the 
 | "The corners go anticlockwise" | Click top-left, top-right, bottom-right, then bottom-left. Press **Reset corners** to start again. |
 | Many holes uncertain with "Check the corner clicks" | A corner marker is off its hole. Check that the dots on the photo sit inside the holes, and drag the markers. |
 | Many holes uncertain or wrong on a real photo | See [Testing with your own photo](#testing-with-your-own-photo): even light, no flash, a plain light background. |
+| "The browser was not allowed to use the camera" | See [Camera permissions](#camera-permissions). |
+| "The camera is in use by another app" | Close the Camera app, Teams, Zoom or any other app using it, then press **Use camera** again. |
+| "This frame is 640×480, but the calibration was made on…" | The camera changed resolution. Press **Recalibrate**. |
+| Stays on **View blocked** with nothing in front of the board | The camera or the board moved, or the light changed a lot. Press **Recalibrate**. |
+| "This browser can't play that video" | Use MP4 (H.264) or WebM. Some phone videos (HEVC/H.265 `.mov`) do not play in Edge or Chrome without extra codecs. |
+| The backend prints `OpenCV: FFMPEG: tag 0x30385056/'VP80' is not supported…` | Harmless. OpenCV says this while it writes the demo recording in VP8, which browsers play. |
 
 ## Roadmap
 
@@ -378,6 +535,6 @@ Each iteration is a usable app on its own.
 1. **Playable digital board** ✅: two-player game, win and draw detection, undo, example.
 2. **Coach mode** ✅: rank every legal column for the side to move with an alpha-beta search, and explain only what the search can prove.
 3. **Read a photographed board** ✅: click the four corner holes, rectify the image, classify each hole, correct it, validate it and accept the position. Tested on synthetic photos only.
-4. **Track a live game or recorded video**: record a move only after stable, legal observations.
+4. **Track a live game or recorded video** ✅: fixed calibration, a move only after stable observations of one legal drop, resync segments, a generated demo recording. Tested on synthetic recordings and a fake webcam only.
 5. **Replay and review**: timeline, coach on historical positions, a missed-block insight, JSON import and export.
 6. **GitHub-ready release**: screenshots, guides and CI.

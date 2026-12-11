@@ -26,7 +26,7 @@ export interface GameState {
   first_move_number: number; // number of moves[0]: 1 + pieces on start_board
 }
 
-export type GameOrigin = "new" | "example" | "coach_example" | "photo";
+export type GameOrigin = "new" | "example" | "coach_example" | "photo" | "tracked";
 
 // Mirrors PositionCheck in backend/connect_four_vision/api.py.
 
@@ -99,4 +99,46 @@ export interface CoachAnalysis {
   elapsed_ms: number;
   time_budget_ms: number;
   moves: CoachMove[]; // every legal column, best first
+}
+
+// Mirrors TrackState in backend/connect_four_vision/api.py.
+
+export type TrackStatus = "idle" | "waiting" | "tracking" | "obstructed" | "out_of_sync" | "paused" | "game_over";
+export type TrackSource = "camera" | "recording";
+
+export interface TrackedMove {
+  number: number; // move number in the game
+  column: number;
+  row: number;
+  player: Player;
+  time: number; // seconds: when the new piece was first seen
+}
+
+export interface Segment {
+  index: number;
+  reason: "start" | "resync";
+  start_time: number;
+  note: string;
+  start_board: Cell[][];
+  start_to_move: Player | null;
+  first_move_number: number;
+  moves: TrackedMove[];
+}
+
+export interface TrackState {
+  active: boolean;
+  source: TrackSource;
+  status: TrackStatus;
+  message: string;
+  game: GameState | null; // the current segment's game
+  segments: Segment[];
+  pending: { column: number; player: Player; seen: number; needed: number } | null;
+  observation: CellLabel[][] | null; // labels read from the latest frame
+  proposal: CellLabel[][] | null; // the latest steady reading, for a resync
+  time: number | null;
+  out_of_sync_seconds: number;
+  frames: number;
+  repeated: number;
+  calibration: { corners: Point[]; width: number; height: number; sample_points: Point[] } | null;
+  processed: boolean | null;
 }

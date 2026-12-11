@@ -371,3 +371,116 @@ def test_huge_requests_are_refused(client):
         headers={"content-type": "application/json"},
     )
     assert response.status_code == 413
+
+
+# ------------------------------------------------------------ live tracking
+
+
+def jpeg_url(image) -> str:
+    ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    assert ok
+    return "data:image/jpeg;base64," + base64.b64encode(data.tobytes()).decode()
+
+
+TRACK_SEQUENCE = synthetic.FrameSequence((3, 3, 4), size=(640, 480), resting_hand_after=None, seed=8)
+
+
+def start_tracking(client, corners=None, size=(640, 480)) -> dict:
+    body = {"corners": corners or TRACK_SEQUENCE.corners, "width": size[0], "height": size[1], "source": "recording"}
+    response = client.post("/api/track/start", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_tracking_is_idle_until_started(client):
+    state = client.get("/api/track").json()
+    assert state["active"] is False and state["status"] == "idle"
+    response = client.post("/api/track/frame", json={"image": "x", "time": 0})
+    assert response.status_code == 409
+    assert "Calibrate first" in response.json()["detail"]
+
+
+def test_tracking_a_recording_through_the_api(client):
+    state = start_tracking(client)
+    assert state["status"] == "waiting"
+    assert len(state["calibration"]["sample_points"]) == 42
+    assert state["calibration"]["sample_points"][0] == pytest.approx(TRACK_SEQUENCE.corners[0], abs=0.01)
+    previous = None
+    for frame in TRACK_SEQUENCE.frames():
+        url = jpeg_url(frame.image)
+        state = client.post("/api/track/frame", json={"image": url, "time": frame.time}).json()
+        if url == previous:
+            assert state["processed"] is False  # the stuttered frame
+        previous = url
+    assert state["status"] == "tracking"
+    assert [(m["number"], m["column"], m["player"]) for m in state["segments"][0]["moves"]] == [
+        (1, 3, "red"),
+        (2, 3, "yellow"),
+        (3, 4, "red"),
+    ]
+    assert state["game"]["current_player"] == "yellow"
+    assert state["game"]["origin"] == "tracked"
+    assert state["observation"][5][4] == "red"
+    assert state["repeated"] >= 1
+    assert state["message"] == "Watching for Yellow's move."
+
+    # The tracked position can become the main game, e.g. to ask the coach.
+    game = client.post(
+        "/api/game/position", json={"board": state["game"]["board"], "origin": "tracked"}
+    ).json()
+    assert game["origin"] == "tracked" and game["first_move_number"] == 4
+
+
+def test_frames_must_match_the_calibrated_size(client):
+    start_tracking(client)
+    frame = next(TRACK_SEQUENCE.frames())
+    small = cv2.resize(frame.image, (320, 240))
+    response = client.post("/api/track/frame", json={"image": jpeg_url(small), "time": 0})
+    assert response.status_code == 422
+    assert "Recalibrate" in response.json()["detail"]
+
+
+def test_bad_calibration_is_explained(client):
+    tl, tr, br, bl = TRACK_SEQUENCE.corners
+    response = client.post(
+        "/api/track/start", json={"corners": [tl, bl, br, tr], "width": 640, "height": 480}
+    )
+    assert response.status_code == 422 and "anticlockwise" in response.json()["detail"]
+
+
+def test_pause_resume_recalibrate_and_resync(client):
+    start_tracking(client)
+    frames = list(TRACK_SEQUENCE.frames())[:4]  # the empty board at rest
+    for frame in frames[:3]:
+        state = client.post("/api/track/frame", json={"image": jpeg_url(frame.image), "time": frame.time}).json()
+    assert state["status"] == "tracking" and state["segments"][0]["reason"] == "start"
+
+    assert client.post("/api/track/pause").json()["status"] == "paused"
+    skipped = client.post("/api/track/frame", json={"image": jpeg_url(frames[3].image), "time": 5}).json()
+    assert skipped["processed"] is False and skipped["status"] == "paused"
+    assert client.post("/api/track/resume").json()["status"] == "tracking"
+
+    recalibrated = client.post(
+        "/api/track/calibrate", json={"corners": TRACK_SEQUENCE.corners, "width": 640, "height": 480}
+    )
+    assert recalibrated.status_code == 200
+
+    empty = [[None] * 7 for _ in range(6)]
+    assert client.post("/api/track/resync", json={"board": empty}).status_code == 409  # already in sync
+    floating = [row[:] for row in empty]
+    floating[0][0] = "red"
+    refused = client.post("/api/track/resync", json={"board": floating})
+    assert refused.status_code == 422 and "floating" in refused.json()["detail"]
+    board = [row[:] for row in empty]
+    board[5][3], board[5][4] = "red", "yellow"
+    state = client.post("/api/track/resync", json={"board": board, "to_move": "yellow"}).json()
+    assert [s["reason"] for s in state["segments"]] == ["start", "resync"]
+    assert state["segments"][1]["start_to_move"] == "yellow"
+    assert state["game"]["current_player"] == "yellow"
+
+
+def test_demo_video_is_a_webm(client):
+    response = client.get("/api/track/demo-video")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/webm"
+    assert response.content[:4] == b"\x1a\x45\xdf\xa3"  # the EBML header every WebM file starts with

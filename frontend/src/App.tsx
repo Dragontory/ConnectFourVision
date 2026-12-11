@@ -5,10 +5,11 @@ import { CoachPanel } from "./components/CoachPanel";
 import { GameStatus } from "./components/GameStatus";
 import { MoveList } from "./components/MoveList";
 import { PhotoImport } from "./components/PhotoImport";
+import { TrackView } from "./components/TrackView";
 import type { GameState } from "./types";
 import { useCoach } from "./useCoach";
 
-type Tab = "play" | "import";
+type Tab = "play" | "import" | "track";
 
 export function App() {
   const [tab, setTab] = useState<Tab>("play");
@@ -56,6 +57,13 @@ export function App() {
     if (await run(api.loadCoachExample)) setCoachOn(true);
   };
 
+  const openTracked = (opened: GameState) => {
+    setGame(opened);
+    setError(null);
+    setCoachOn(true);
+    setTab("play");
+  };
+
   const acceptPhoto = (accepted: GameState, askCoach: boolean) => {
     setGame(accepted);
     setError(null);
@@ -80,7 +88,7 @@ export function App() {
     <div className="app">
       <header className="app-header">
         <h1>Connect Four Vision</h1>
-        <p>Two-player digital board with an optional coach. Start from an empty board or from a photo.</p>
+        <p>Two-player digital board with an optional coach. Start from an empty board or a photo, or track a game on camera.</p>
         <nav className="tabs" aria-label="Views">
           <button
             type="button"
@@ -97,6 +105,14 @@ export function App() {
             onClick={() => setTab("import")}
           >
             Import photo
+          </button>
+          <button
+            type="button"
+            className={tab === "track" ? "tab tab--active" : "tab"}
+            aria-current={tab === "track" ? "page" : undefined}
+            onClick={() => setTab("track")}
+          >
+            Track live
           </button>
         </nav>
       </header>
@@ -115,6 +131,9 @@ export function App() {
       {/* Kept mounted while hidden, so switching tabs keeps the photo and corrections. */}
       <main hidden={tab !== "import"}>
         <PhotoImport onAccepted={acceptPhoto} />
+      </main>
+      <main hidden={tab !== "track"}>
+        <TrackView active={tab === "track"} onOpenInPlay={openTracked} />
       </main>
 
       {tab !== "play" ? null : game ? (

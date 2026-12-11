@@ -1,4 +1,14 @@
-import type { Cell, CoachAnalysis, GameState, PhotoReading, Player, Point, PositionCheck } from "./types";
+import type {
+  Cell,
+  CoachAnalysis,
+  GameState,
+  PhotoReading,
+  Player,
+  Point,
+  PositionCheck,
+  TrackSource,
+  TrackState,
+} from "./types";
 
 export const BACKEND_UNREACHABLE =
   "Can't reach the backend on port 8000. Start it in a second terminal (see README, Quick start), then press Retry.";
@@ -56,16 +66,31 @@ export const api = {
   checkPosition: (board: Cell[][], signal: AbortSignal) =>
     call<PositionCheck>("POST", "/position/check", { board }, signal),
   /** `toMove` only when the check said either player could be next. */
-  startFromPosition: (board: Cell[][], toMove: Player | null) =>
-    call<GameState>("POST", "/game/position", { board, to_move: toMove }),
-  samplePhoto: async (): Promise<Blob> => {
-    let response: Response;
-    try {
-      response = await fetch("/api/vision/sample-photo");
-    } catch {
-      throw new Error(BACKEND_UNREACHABLE);
-    }
-    if (!response.ok) throw new Error(BACKEND_UNREACHABLE);
-    return response.blob();
-  },
+  startFromPosition: (board: Cell[][], toMove: Player | null, origin: "photo" | "tracked" = "photo") =>
+    call<GameState>("POST", "/game/position", { board, to_move: toMove, origin }),
+  samplePhoto: () => fetchBlob("/api/vision/sample-photo"),
+
+  // Live tracking
+  getTracking: () => call<TrackState>("GET", "/track"),
+  startTracking: (corners: Point[], width: number, height: number, source: TrackSource) =>
+    call<TrackState>("POST", "/track/start", { corners, width, height, source }),
+  trackFrame: (image: string, time: number) => call<TrackState>("POST", "/track/frame", { image, time }),
+  recalibrate: (corners: Point[], width: number, height: number) =>
+    call<TrackState>("POST", "/track/calibrate", { corners, width, height }),
+  pauseTracking: () => call<TrackState>("POST", "/track/pause"),
+  resumeTracking: () => call<TrackState>("POST", "/track/resume"),
+  resync: (board: Cell[][], toMove: Player | null) =>
+    call<TrackState>("POST", "/track/resync", { board, to_move: toMove }),
+  demoVideo: () => fetchBlob("/api/track/demo-video"),
 };
+
+async function fetchBlob(url: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch {
+    throw new Error(BACKEND_UNREACHABLE);
+  }
+  if (!response.ok) throw new Error(BACKEND_UNREACHABLE);
+  return response.blob();
+}

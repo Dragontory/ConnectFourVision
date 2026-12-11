@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { api } from "../api";
-import { playerName } from "../labels";
 import { loadPhoto, type LoadedPhoto } from "../photo";
-import type { Cell, GameState, PhotoReading, Player, Point, PositionCheck } from "../types";
+import type { GameState, PhotoReading, Point } from "../types";
 import { BoardEditor, cellName, fromLabel, type EditorCell } from "./BoardEditor";
 import { CORNER_NAMES, CornerOrderDiagram, CornerPicker } from "./CornerPicker";
+import { PositionReview, usePositionReview } from "./PositionReview";
 import { RectifiedView } from "./RectifiedView";
 
 interface PhotoImportProps {
@@ -32,9 +32,6 @@ export function PhotoImport({ onAccepted }: PhotoImportProps) {
   // that moving a corner (which reads the board again) keeps them.
   const [edits, setEdits] = useState<ReadonlyMap<string, EditorCell>>(new Map());
   const [focus, setFocus] = useState<[number, number] | null>(null);
-  const [check, setCheck] = useState<{ key: string; result: PositionCheck } | null>(null);
-  const [checkError, setCheckError] = useState<string | null>(null);
-  const [chosenTurn, setChosenTurn] = useState<Player>("red");
   const [askCoach, setAskCoach] = useState(true);
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
@@ -102,15 +99,23 @@ export function PhotoImport({ onAccepted }: PhotoImportProps) {
     // `placed` is described by placedKey.
   }, [photo, placedKey]);
 
-  const cells: EditorCell[][] | null = useMemo(() => {
+  const original: EditorCell[][] | null = useMemo(() => {
     if (!reading) return null;
     const grid: EditorCell[][] = Array.from({ length: 6 }, () => Array<EditorCell>(7).fill(null));
-    for (const cell of reading.cells) {
-      const key = `${cell.row},${cell.column}`;
-      grid[cell.row][cell.column] = edits.has(key) ? edits.get(key)! : fromLabel(cell.label);
-    }
+    for (const cell of reading.cells) grid[cell.row][cell.column] = fromLabel(cell.label);
     return grid;
-  }, [reading, edits]);
+  }, [reading]);
+  const cells: EditorCell[][] | null = useMemo(
+    () =>
+      original &&
+      original.map((line, row) =>
+        line.map((value, column) => {
+          const key = `${row},${column}`;
+          return edits.has(key) ? edits.get(key)! : value;
+        }),
+      ),
+    [original, edits],
+  );
 
   const editCell = (row: number, column: number, value: EditorCell) => {
     const next = new Map(edits);
@@ -120,32 +125,8 @@ export function PhotoImport({ onAccepted }: PhotoImportProps) {
     setEdits(next);
   };
 
-  const uncertainCount = cells?.flat().filter((cell) => cell === "uncertain").length ?? 0;
-  const board: Cell[][] | null = useMemo(
-    () => (cells && uncertainCount === 0 ? (cells as Cell[][]) : null),
-    [cells, uncertainCount],
-  );
-  const boardKey = board ? JSON.stringify(board) : null;
-
-  // Check the corrected board against the rules whenever it changes.
-  useEffect(() => {
-    if (!board || boardKey === null) return;
-    const controller = new AbortController();
-    setCheckError(null);
-    api.checkPosition(board, controller.signal).then(
-      (result) => {
-        if (!controller.signal.aborted) setCheck({ key: boardKey, result });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) setCheckError(errorText(error));
-      },
-    );
-    return () => controller.abort();
-  }, [boardKey]);
-
-  const position = check && check.key === boardKey ? check.result : null;
-  const turnIsChoice = position !== null && position.status === "in_progress" && !position.turn_from_counts;
-  const nextPlayer = position ? (turnIsChoice ? chosenTurn : position.to_move) : null;
+  const review = usePositionReview(cells);
+  const { board, position } = review;
   const winning = new Set(position?.winning_cells.map(([row, column]) => `${row},${column}`) ?? []);
   const canAccept = board !== null && position !== null && position.valid && !accepting;
 
@@ -154,7 +135,7 @@ export function PhotoImport({ onAccepted }: PhotoImportProps) {
     setAccepting(true);
     setAcceptError(null);
     try {
-      const game = await api.startFromPosition(board, turnIsChoice ? chosenTurn : null);
+      const game = await api.startFromPosition(board, review.chosenToMove);
       onAccepted(game, askCoach && game.status === "in_progress");
     } catch (error) {
       setAcceptError(errorText(error));
@@ -235,7 +216,7 @@ export function PhotoImport({ onAccepted }: PhotoImportProps) {
         </section>
       )}
 
-      {reading && cells && (
+      {reading && cells && original && (
         <section className="import__step">
           <h2>3. Check what was read, and correct it</h2>
           <p className="hint">
@@ -248,7 +229,7 @@ export function PhotoImport({ onAccepted }: PhotoImportProps) {
             <RectifiedView reading={reading} focus={focus} onFocusCell={setFocus} />
             <BoardEditor
               cells={cells}
-              readings={reading.cells}
+              original={original}
               onEdit={editCell}
               focus={focus}
               onFocusCell={setFocus}
@@ -269,63 +250,9 @@ export function PhotoImport({ onAccepted }: PhotoImportProps) {
           </p>
 
           <div className="validation">
-            {uncertainCount > 0 ? (
-              <p className="validation__todo">
-                <strong>{uncertainCount === 1 ? "1 hole is" : `${uncertainCount} holes are`} uncertain</strong>{" "}
-                (marked ?). Look at the photo and set each one to empty, red or yellow.
-              </p>
-            ) : checkError ? (
-              <p className="inline-error" role="alert">
-                {checkError}
-              </p>
-            ) : !position ? (
-              <p className="coach__note coach__note--busy">Checking the position…</p>
-            ) : (
-              <>
-                <p className="validation__counts">
-                  <span className="disc disc--small disc--red" aria-hidden="true" /> Red {position.red}
-                  <span className="disc disc--small disc--yellow" aria-hidden="true" /> Yellow {position.yellow}
-                </p>
-                {position.valid ? (
-                  <p className="validation__ok">This position could come from a real game.</p>
-                ) : (
-                  <ul className="validation__problems" role="alert">
-                    {position.problems.map((problem) => (
-                      <li key={problem}>{problem}</li>
-                    ))}
-                  </ul>
-                )}
-                {position.valid && position.status === "won" && position.winner && (
-                  <p>
-                    {playerName(position.winner)} has four in a row, so this game is over. You can still
-                    accept it to look at it.
-                  </p>
-                )}
-                {position.valid && position.status === "draw" && <p>The board is full: a draw.</p>}
-                {position.valid && position.status === "in_progress" && nextPlayer && (
-                  <fieldset className="turn-choice">
-                    <legend>Next to move</legend>
-                    {(["red", "yellow"] as const).map((player) => (
-                      <label key={player}>
-                        <input
-                          type="radio"
-                          name="next-player"
-                          value={player}
-                          checked={nextPlayer === player}
-                          disabled={!turnIsChoice}
-                          onChange={() => setChosenTurn(player)}
-                        />
-                        {playerName(player)}
-                      </label>
-                    ))}
-                    <p className="hint">
-                      {turnIsChoice
-                        ? "Both colours have the same number of pieces, so either could be next. Red is usual, because Red normally starts."
-                        : `${playerName(nextPlayer === "red" ? "yellow" : "red")} has one more piece, so ${playerName(nextPlayer)} moves next.`}
-                    </p>
-                  </fieldset>
-                )}
-              </>
+            <PositionReview review={review} name="next-player" />
+            {position?.valid && position.status !== "in_progress" && (
+              <p>You can still accept it, to look at it.</p>
             )}
 
             <div className="accept">

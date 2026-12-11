@@ -4,7 +4,8 @@ A thin layer over :mod:`connect_four_vision.engine`,
 :mod:`connect_four_vision.coach` and :mod:`connect_four_vision.vision`. It keeps
 one game in memory, turns engine errors into HTTP errors, and returns the full
 game state after every request so the UI never has to reproduce the rules. The
-coach, photo-reading and position-check endpoints are stateless.
+coach, photo-reading and position-check endpoints are stateless. Live tracking
+(:mod:`connect_four_vision.tracking`) keeps one tracking session in memory.
 
 Run from the repository root (see README.md)::
 
@@ -23,6 +24,8 @@ from pydantic import BaseModel, Field
 
 from . import __version__, coach, synthetic, vision
 from .coach_service import CoachService
+from .tracker import AlreadyInSyncError, Segment, TrackStatus
+from .tracking import NotTrackingError, Source, TrackingSession, observed_labels
 from .engine import (
     COLUMNS,
     ROWS,
@@ -38,7 +41,7 @@ from .examples import COACH_EXAMPLE_MOVES, EXAMPLE_MOVES
 
 MAX_BODY_BYTES = 32 * 1024 * 1024  # photos arrive as base64 JSON; the UI sends about 1 MB
 
-Origin = Literal["new", "example", "coach_example", "photo"]
+Origin = Literal["new", "example", "coach_example", "photo", "tracked"]
 BoardIn = list[list[Player | None]]
 
 
@@ -104,6 +107,12 @@ class PositionRequest(BaseModel):
     )
 
 
+class StartPositionRequest(PositionRequest):
+    origin: Literal["photo", "tracked"] = Field(
+        default="photo", description="Where the position came from: an imported photo or live tracking."
+    )
+
+
 class PositionCheck(BaseModel):
     valid: bool
     problems: list[str] = Field(description="Why the position cannot come from a real game.")
@@ -151,6 +160,150 @@ class PhotoReadResponse(BaseModel):
     sample_radius: int = Field(description="Radius of each sampled disc in the rectified view.")
     edge_ring: tuple[int, int] = Field(description="Inner and outer radius of the edge ring.")
     cells: list[CellReadingOut] = Field(description="All 42 holes, row by row from the top.")
+
+
+class TrackStartRequest(BaseModel):
+    corners: list[tuple[float, float]] = Field(
+        min_length=4,
+        max_length=4,
+        description="Centres of the four corner holes in frame pixels: top-left, top-right, "
+        "bottom-right, bottom-left. Used for every frame (fixed calibration).",
+    )
+    width: int = Field(gt=0, le=vision.MAX_IMAGE_SIDE, description="Frame width the corners refer to.")
+    height: int = Field(gt=0, le=vision.MAX_IMAGE_SIDE)
+    source: Source = "camera"
+
+
+class TrackCalibrateRequest(BaseModel):
+    corners: list[tuple[float, float]] = Field(min_length=4, max_length=4)
+    width: int = Field(gt=0, le=vision.MAX_IMAGE_SIDE)
+    height: int = Field(gt=0, le=vision.MAX_IMAGE_SIDE)
+
+
+class TrackFrameRequest(BaseModel):
+    image: str = Field(description="The frame as a JPEG/PNG data URL, at the calibrated size.")
+    time: float = Field(ge=0, description="Seconds: video time for a recording, time since start for a camera.")
+
+
+class TrackedMoveOut(BaseModel):
+    number: int = Field(description="Move number in the game (1 = first move of the game).")
+    column: int = Field(description="0-based column index (0-6).")
+    row: int
+    player: Player
+    time: float = Field(description="When the new piece was first seen, in frame-time seconds.")
+
+
+class SegmentOut(BaseModel):
+    index: int
+    reason: Literal["start", "resync"]
+    start_time: float
+    note: str
+    start_board: list[list[Player | None]]
+    start_to_move: Player | None
+    first_move_number: int
+    moves: list[TrackedMoveOut]
+
+
+class TrackPendingOut(BaseModel):
+    column: int
+    player: Player
+    seen: int
+    needed: int
+
+
+class CalibrationOut(BaseModel):
+    corners: list[tuple[float, float]]
+    width: int
+    height: int
+    sample_points: list[tuple[float, float]] = Field(description="Where each hole is sampled, row by row.")
+
+
+class TrackState(BaseModel):
+    active: bool = Field(description="False until tracking starts.")
+    source: Source
+    status: TrackStatus | Literal["idle"]
+    message: str
+    game: GameState | None = Field(description="The current segment's game; null before the first segment.")
+    segments: list[SegmentOut] = Field(description="History segments: each has a known move order.")
+    pending: TrackPendingOut | None = Field(description="A legal drop seen but not yet confirmed.")
+    observation: list[list[str]] | None = Field(description="Labels read from the latest frame.")
+    proposal: list[list[str]] | None = Field(
+        description="The latest steady reading: a starting point for a resync."
+    )
+    time: float | None = Field(description="Frame time of the latest processed frame.")
+    out_of_sync_seconds: float = Field(description="How long the view has disagreed with the record.")
+    frames: int
+    repeated: int = Field(description="Frames skipped as repeats.")
+    calibration: CalibrationOut | None
+    processed: bool | None = Field(default=None, description="For /frame: false if the frame was skipped.")
+
+
+def segment_out(segment: Segment) -> SegmentOut:
+    start = segment.game.start
+    first = start.pieces + 1
+    return SegmentOut(
+        index=segment.index,
+        reason=segment.reason,
+        start_time=segment.start_time,
+        note=segment.note,
+        start_board=[list(row) for row in start.board],
+        start_to_move=start.to_move if start.status is Status.IN_PROGRESS else None,
+        first_move_number=first,
+        moves=[
+            TrackedMoveOut(number=first + i, column=m.column, row=m.row, player=m.player, time=t)
+            for i, (m, t) in enumerate(zip(segment.game.moves, segment.times))
+        ],
+    )
+
+
+def track_state(session: TrackingSession, processed: bool | None = None) -> TrackState:
+    with session.lock:
+        tracker, calibration, source = session.tracker, session.calibration, session.source
+        if tracker is None:
+            return TrackState(
+                active=False,
+                source=source,
+                status="idle",
+                message="Not tracking. Choose a camera or a recording, then calibrate.",
+                game=None,
+                segments=[],
+                pending=None,
+                observation=None,
+                proposal=None,
+                time=None,
+                out_of_sync_seconds=0,
+                frames=0,
+                repeated=0,
+                calibration=None,
+            )
+        game = tracker.game
+        pending = tracker.pending
+        return TrackState(
+            active=True,
+            source=source,
+            status=tracker.status,
+            message=tracker.message,
+            game=game_state(game, "tracked") if game else None,
+            segments=[segment_out(segment) for segment in tracker.segments],
+            pending=TrackPendingOut(column=pending.column, player=pending.player, seen=pending.seen, needed=pending.needed)
+            if pending
+            else None,
+            observation=observed_labels(tracker.latest),
+            proposal=observed_labels(tracker.steady or tracker.latest),
+            time=tracker.last_time,
+            out_of_sync_seconds=round(tracker.out_of_sync_seconds, 3),
+            frames=tracker.frames,
+            repeated=tracker.repeated,
+            calibration=CalibrationOut(
+                corners=list(calibration.corners),
+                width=calibration.width,
+                height=calibration.height,
+                sample_points=list(calibration.sample_points),
+            )
+            if calibration
+            else None,
+            processed=processed,
+        )
 
 
 class CoachRequest(BaseModel):
@@ -260,6 +413,7 @@ class GameSession:
 
 def create_app() -> FastAPI:
     session = GameSession()
+    tracking = TrackingSession()
     coach_service = CoachService()
 
     @asynccontextmanager
@@ -305,13 +459,13 @@ def create_app() -> FastAPI:
         return session.replace(ConnectFour.from_moves(COACH_EXAMPLE_MOVES), "coach_example")
 
     @app.post("/api/game/position")
-    def start_from_position(request: PositionRequest) -> GameState:
-        """Replace the game with one that starts from an accepted (e.g. photographed) position."""
+    def start_from_position(request: StartPositionRequest) -> GameState:
+        """Replace the game with one that starts from an accepted (photographed or tracked) position."""
         try:
             game = ConnectFour.from_position(request.board, request.to_move)
         except InvalidBoardError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        return session.replace(game, "photo")
+        return session.replace(game, request.origin)
 
     @app.post("/api/position/check")
     def check(request: PositionRequest) -> PositionCheck:
@@ -375,6 +529,69 @@ def create_app() -> FastAPI:
         return Response(
             content=synthetic.sample_photo_jpeg(),
             media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    # ------------------------------------------------------------ live tracking
+
+    def tracking_call(action: Callable[[], object]) -> None:
+        try:
+            action()
+        except NotTrackingError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except AlreadyInSyncError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except (vision.VisionError, InvalidBoardError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @app.get("/api/track")
+    def get_tracking() -> TrackState:
+        return track_state(tracking)
+
+    @app.post("/api/track/start")
+    def start_tracking(request: TrackStartRequest) -> TrackState:
+        """Start a new tracking session with fixed calibration. Replaces any earlier session."""
+        tracking_call(lambda: tracking.start(request.corners, request.width, request.height, request.source))
+        return track_state(tracking)
+
+    @app.post("/api/track/frame")
+    def track_frame(request: TrackFrameRequest) -> TrackState:
+        processed: list[bool] = []
+        tracking_call(lambda: processed.append(tracking.frame(request.image, request.time)))
+        return track_state(tracking, processed[0])
+
+    @app.post("/api/track/calibrate")
+    def recalibrate(request: TrackCalibrateRequest) -> TrackState:
+        """New corners for the same game, e.g. after the camera was bumped."""
+        tracking_call(lambda: tracking.recalibrate(request.corners, request.width, request.height))
+        return track_state(tracking)
+
+    @app.post("/api/track/pause")
+    def pause_tracking() -> TrackState:
+        tracking_call(tracking.pause)
+        return track_state(tracking)
+
+    @app.post("/api/track/resume")
+    def resume_tracking() -> TrackState:
+        tracking_call(tracking.resume)
+        return track_state(tracking)
+
+    @app.post("/api/track/resync")
+    def resync(request: PositionRequest) -> TrackState:
+        """Start a new history segment from a position the user confirmed."""
+        tracking_call(lambda: tracking.resync(request.board, request.to_move))
+        return track_state(tracking)
+
+    @app.get(
+        "/api/track/demo-video",
+        response_class=Response,
+        responses={200: {"content": {"video/webm": {}}}},
+    )
+    def demo_video() -> Response:
+        """A generated (synthetic) recording of a 13-move game with hands in the way."""
+        return Response(
+            content=synthetic.demo_webm(),
+            media_type="video/webm",
             headers={"Cache-Control": "no-store"},
         )
 

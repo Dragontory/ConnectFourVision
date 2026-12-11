@@ -7,6 +7,8 @@ interface BoardProps {
   onDrop: (column: number) => void;
   /** The coach's top recommendation, or null when the coach has nothing to show. */
   recommended: number | null;
+  /** Show the board without letting anyone drop pieces (e.g. a tracked game). */
+  readOnly?: boolean;
 }
 
 /** Lowest empty row in a column (rows are top-down), or -1 when the column is full. */
@@ -17,7 +19,7 @@ function landingRow(game: GameState, column: number): number {
   return -1;
 }
 
-export function Board({ game, onDrop, recommended }: BoardProps) {
+export function Board({ game, onDrop, recommended, readOnly = false }: BoardProps) {
   const turn = game.current_player;
   const winning = new Set(game.winning_cells.map(([row, column]) => `${row},${column}`));
   const last = game.moves.at(-1);
@@ -39,10 +41,10 @@ export function Board({ game, onDrop, recommended }: BoardProps) {
         className={`board${game.status === "won" ? " board--won" : ""}`}
         style={style}
         role="group"
-        aria-label="Connect Four board"
+        aria-label={readOnly ? "Tracked board" : "Connect Four board"}
       >
         {columns.map((column) => {
-          const playable = turn !== null && game.legal_columns.includes(column);
+          const playable = !readOnly && turn !== null && game.legal_columns.includes(column);
           const landing = landingRow(game, column);
           const label =
             `Column ${columnLabel(column)}` +
