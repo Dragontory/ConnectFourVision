@@ -1,9 +1,13 @@
-# Backend dependencies (Python 3.11+). Install from the repository root with:
+# Backend dependencies (Python 3.12+). Install from the repository root with:
 #   .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
 # Web API
 fastapi==0.167.0
 uvicorn==0.56.0
+
+# Photo reading (the headless build: no GUI windows needed, smaller download)
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
 
 # Tests
 pytest==9.2.0

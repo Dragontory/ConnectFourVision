@@ -5,7 +5,13 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from connect_four_vision.api import create_app
+import base64
+
+import cv2
+import numpy as np
+
+from connect_four_vision import synthetic
+from connect_four_vision.api import MAX_BODY_BYTES, create_app
 from connect_four_vision.coach_service import CoachService
 from connect_four_vision.engine import ConnectFour
 from connect_four_vision.examples import COACH_EXAMPLE_MOVES, EXAMPLE_MOVES
@@ -208,3 +214,160 @@ def test_game_requests_stay_fast_while_the_coach_thinks():
     # About 3 ms with the worker process; about 100 ms when the search shared
     # the server's process (and its GIL).
     assert statistics.median(timings) < 0.05, timings
+
+
+# ------------------------------------------------------------ photo import
+
+
+def as_json_board(board):
+    return [[cell.value if cell else None for cell in row] for row in board]
+
+
+def photo_data_url() -> str:
+    return "data:image/jpeg;base64," + base64.b64encode(synthetic.sample_photo_jpeg()).decode()
+
+
+def test_new_games_start_from_an_empty_board(client):
+    state = client.get("/api/game").json()
+    assert state["origin"] == "new"
+    assert state["start_board"] == [[None] * 7 for _ in range(6)]
+    assert state["first_move_number"] == 1
+    assert client.post("/api/game/example").json()["origin"] == "example"
+    assert client.post("/api/game/coach-example").json()["origin"] == "coach_example"
+
+
+def test_sample_photo_is_a_jpeg_of_the_synthetic_board(client):
+    response = client.get("/api/vision/sample-photo")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    image = cv2.imdecode(np.frombuffer(response.content, np.uint8), cv2.IMREAD_COLOR)
+    assert image.shape == (960, 1280, 3)
+
+
+def test_photo_to_coach_end_to_end(client):
+    """Read the synthetic sample photo, fix the glare cell, accept it, ask the coach."""
+    corners = synthetic.sample_photo().corners
+    response = client.post("/api/vision/read", json={"image": photo_data_url(), "corners": corners})
+    assert response.status_code == 200, response.text
+    reading = response.json()
+    assert (reading["image_width"], reading["image_height"]) == (1280, 960)
+    assert reading["rectified"].startswith("data:image/jpeg;base64,")
+    assert len(reading["cells"]) == 42
+    uncertain = [cell for cell in reading["cells"] if cell["label"] == "uncertain"]
+    assert [(c["row"], c["column"]) for c in uncertain] == list(synthetic.SAMPLE_GLARE)
+    first = reading["cells"][0]
+    assert first["center"] == pytest.approx(corners[0], abs=0.5)
+
+    # The user marks the glare cell yellow, which the check confirms is consistent.
+    board = [[None] * 7 for _ in range(6)]
+    for cell in reading["cells"]:
+        board[cell["row"]][cell["column"]] = None if cell["label"] in ("empty", "uncertain") else cell["label"]
+    row, column = synthetic.SAMPLE_GLARE[0]
+    board[row][column] = "yellow"
+    check = client.post("/api/position/check", json={"board": board}).json()
+    assert check["valid"] and check["problems"] == []
+    assert check["to_move"] == "red" and check["turn_from_counts"] is False
+    assert (check["red"], check["yellow"]) == (6, 6)
+
+    state = client.post("/api/game/position", json={"board": board}).json()
+    assert state["origin"] == "photo"
+    assert state["board"] == board == state["start_board"]
+    assert state["first_move_number"] == 13
+    assert state["moves"] == []
+    assert state["current_player"] == "red"
+
+    analysis = client.post("/api/coach", json={"board": state["board"], "to_move": "red", "time_budget_ms": 1000}).json()
+    assert analysis["to_move"] == "red"
+    assert analysis["move_number"] == 13
+    assert len(analysis["moves"]) == 7
+
+
+def test_a_photo_game_continues_and_undo_stops_at_the_photo(client):
+    start = as_json_board(ConnectFour.from_moves([3, 3, 2]).board)
+    state = client.post("/api/game/position", json={"board": start}).json()
+    assert state["current_player"] == "yellow"
+    state = play(client, 4)
+    assert state["moves"] == [{"column": 4, "row": 5, "player": "yellow"}]
+    assert state["first_move_number"] == 4
+    assert client.post("/api/game/undo").json()["board"] == start
+    refused = client.post("/api/game/undo")
+    assert refused.status_code == 409
+    assert "order of its earlier moves is unknown" in refused.json()["detail"]
+
+
+def test_equal_counts_can_start_with_yellow(client):
+    start = as_json_board(ConnectFour.from_moves([3, 3]).board)
+    state = client.post("/api/game/position", json={"board": start, "to_move": "yellow"}).json()
+    assert state["current_player"] == "yellow"
+    analysis = client.post("/api/coach", json={"board": start, "to_move": "yellow", "time_budget_ms": 100})
+    assert analysis.json()["to_move"] == "yellow"
+
+
+def test_impossible_positions_are_explained_and_refused(client):
+    board = [[None] * 7 for _ in range(6)]
+    board[4][0] = "red"  # floating
+    board[5][1] = board[5][2] = board[5][3] = "red"
+    check = client.post("/api/position/check", json={"board": board}).json()
+    assert not check["valid"]
+    assert check["problems"] == [
+        "Column 1 has a piece floating above an empty hole.",
+        "Red has 4 pieces and Yellow has 0. Players take turns, so the counts can differ by at most one.",
+    ]
+    refused = client.post("/api/game/position", json={"board": board})
+    assert refused.status_code == 422
+    assert "Column 1 has a piece floating" in refused.json()["detail"]
+    assert client.get("/api/game").json()["origin"] == "new"  # the game is unchanged
+
+
+def test_a_finished_position_can_be_checked_and_accepted(client):
+    won = as_json_board(ConnectFour.from_moves([0, 1, 0, 1, 0, 1, 0]).board)
+    check = client.post("/api/position/check", json={"board": won}).json()
+    assert check["valid"] and check["status"] == "won" and check["winner"] == "red"
+    assert check["to_move"] is None
+    state = client.post("/api/game/position", json={"board": won}).json()
+    assert state["status"] == "won" and state["legal_columns"] == []
+
+
+def test_a_turn_that_conflicts_with_the_counts_is_reported(client):
+    start = as_json_board(ConnectFour.from_moves([3]).board)
+    check = client.post("/api/position/check", json={"board": start, "to_move": "red"}).json()
+    assert check["problems"] == ["It cannot be Red's turn: the piece counts say otherwise."]
+    coach_reply = client.post("/api/coach", json={"board": start, "to_move": "red"})
+    assert coach_reply.status_code == 422
+
+
+def test_boards_of_the_wrong_shape_are_rejected(client):
+    response = client.post("/api/position/check", json={"board": [[None] * 7] * 5})
+    assert response.status_code == 422
+    assert "6 rows of 7 cells" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "body, message",
+    [
+        ({"image": "not an image", "corners": [[1, 1], [9, 1], [9, 9], [1, 9]]}, "base64"),
+        ({"corners": [[1, 1], [9, 1], [9, 9], [1, 9]]}, None),  # no image
+        ({"image": "", "corners": [[1, 1], [9, 1], [9, 9]]}, None),  # three corners
+    ],
+)
+def test_bad_photo_requests_are_rejected(client, body, message):
+    response = client.post("/api/vision/read", json=body)
+    assert response.status_code == 422
+    if message:
+        assert message in response.json()["detail"]
+
+
+def test_corners_in_the_wrong_order_are_explained(client):
+    tl, tr, br, bl = synthetic.sample_photo().corners
+    response = client.post("/api/vision/read", json={"image": photo_data_url(), "corners": [tl, bl, br, tr]})
+    assert response.status_code == 422
+    assert "anticlockwise" in response.json()["detail"]
+
+
+def test_huge_requests_are_refused(client):
+    response = client.post(
+        "/api/vision/read",
+        content=b'{"image": "' + b"A" * MAX_BODY_BYTES + b'"}',
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 413

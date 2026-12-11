@@ -91,8 +91,8 @@ def test_impossible_boards_are_rejected():
         analyze(floating)
 
     too_many_yellow = [list(row) for row in ConnectFour().board]
-    too_many_yellow[ROWS - 1][0] = Player.YELLOW
-    with pytest.raises(InvalidBoardError, match="Red moves first"):
+    too_many_yellow[ROWS - 1][0] = too_many_yellow[ROWS - 1][1] = Player.YELLOW
+    with pytest.raises(InvalidBoardError, match="counts can differ by at most one"):
         analyze(too_many_yellow)
 
     with pytest.raises(InvalidBoardError):
@@ -103,6 +103,20 @@ def test_yellow_to_move_is_read_from_piece_counts():
     analysis = analyze(board_after([3]), max_depth=2, **DEEP)
     assert analysis.to_move is Player.YELLOW
     assert analysis.move_number == 2
+
+
+def test_to_move_decides_equal_counts():
+    # Same pieces, opposite sides to move: e.g. a photo of a game Yellow started.
+    board = board_after([3, 3])
+    assert analyze(board, max_depth=2, **DEEP).to_move is Player.RED
+    yellow = analyze(board, to_move=Player.YELLOW, max_depth=2, **DEEP)
+    assert yellow.to_move is Player.YELLOW
+    assert yellow.moves[0].explanation  # it ranks Yellow's options
+
+
+def test_to_move_that_conflicts_with_the_counts_is_rejected():
+    with pytest.raises(InvalidBoardError, match="cannot be Red's turn"):
+        analyze(board_after([3]), to_move=Player.RED)
 
 
 # ---------------------------------------------------------- search behaviour

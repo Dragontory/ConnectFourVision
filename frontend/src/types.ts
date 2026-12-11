@@ -21,7 +21,56 @@ export interface GameState {
   winner: Player | null;
   winning_cells: [row: number, column: number][];
   legal_columns: number[];
+  origin: GameOrigin;
+  start_board: Cell[][]; // the board before moves[0]; for a photo, its pieces' order is unknown
+  first_move_number: number; // number of moves[0]: 1 + pieces on start_board
 }
+
+export type GameOrigin = "new" | "example" | "coach_example" | "photo";
+
+// Mirrors PositionCheck in backend/connect_four_vision/api.py.
+
+export interface PositionCheck {
+  valid: boolean;
+  problems: string[]; // why the position cannot come from a real game
+  to_move: Player | null; // null when the game is over
+  turn_from_counts: boolean; // false when the counts are equal, so either player could move
+  status: GameStatus;
+  winner: Player | null;
+  winning_cells: [row: number, column: number][];
+  red: number;
+  yellow: number;
+}
+
+// Mirrors PhotoReadResponse in backend/connect_four_vision/api.py.
+
+export type CellLabel = "empty" | "red" | "yellow" | "uncertain";
+
+export interface CellReading {
+  row: number; // 0 = top
+  column: number;
+  label: CellLabel;
+  red: number; // share (0-1) of sampled pixels that are red-like
+  yellow: number;
+  frame: number; // share that looks like the blue frame
+  edge_red: number; // shares in the ring near the hole's edge
+  edge_yellow: number;
+  mean_rgb: [number, number, number];
+  center: [x: number, y: number]; // sample centre in the photo's pixels
+  reason: string;
+}
+
+export interface PhotoReading {
+  image_width: number;
+  image_height: number;
+  rectified: string; // JPEG data URL of the front-facing view
+  cell_size: number; // px between hole centres in the rectified view
+  sample_radius: number;
+  edge_ring: [inner: number, outer: number];
+  cells: CellReading[]; // 42, row by row from the top
+}
+
+export type Point = [x: number, y: number];
 
 // Mirrors CoachResponse in backend/connect_four_vision/api.py.
 

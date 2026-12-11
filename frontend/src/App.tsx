@@ -4,10 +4,14 @@ import { Board } from "./components/Board";
 import { CoachPanel } from "./components/CoachPanel";
 import { GameStatus } from "./components/GameStatus";
 import { MoveList } from "./components/MoveList";
+import { PhotoImport } from "./components/PhotoImport";
 import type { GameState } from "./types";
 import { useCoach } from "./useCoach";
 
+type Tab = "play" | "import";
+
 export function App() {
+  const [tab, setTab] = useState<Tab>("play");
   const [game, setGame] = useState<GameState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -17,7 +21,7 @@ export function App() {
   const [coachOn, setCoachOn] = useState(false);
   const [thinkMs, setThinkMs] = useState(1000);
   const coachBoard = coachOn && game?.status === "in_progress" ? game.board : null;
-  const coach = useCoach(coachBoard, thinkMs);
+  const coach = useCoach(coachBoard, game?.current_player ?? null, thinkMs);
   const recommended = coach?.status === "ready" ? coach.analysis.moves[0].column : null;
 
   const run = useCallback(async (action: () => Promise<GameState>) => {
@@ -52,23 +56,49 @@ export function App() {
     if (await run(api.loadCoachExample)) setCoachOn(true);
   };
 
-  // Keyboard shortcut: keys 1-7 drop a piece in that column.
+  const acceptPhoto = (accepted: GameState, askCoach: boolean) => {
+    setGame(accepted);
+    setError(null);
+    if (askCoach) setCoachOn(true);
+    setTab("play");
+  };
+
+  // Keyboard shortcut: keys 1-7 drop a piece in that column (on the Play tab).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (tab !== "play") return;
       if (event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.target instanceof HTMLSelectElement) return;
+      if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
       const label = Number(event.key);
       if (Number.isInteger(label) && label >= 1 && label <= 7) drop(label - 1);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drop]);
+  }, [drop, tab]);
 
   return (
     <div className="app">
       <header className="app-header">
         <h1>Connect Four Vision</h1>
-        <p>Two-player digital board with an optional coach. Red moves first.</p>
+        <p>Two-player digital board with an optional coach. Start from an empty board or from a photo.</p>
+        <nav className="tabs" aria-label="Views">
+          <button
+            type="button"
+            className={tab === "play" ? "tab tab--active" : "tab"}
+            aria-current={tab === "play" ? "page" : undefined}
+            onClick={() => setTab("play")}
+          >
+            Play
+          </button>
+          <button
+            type="button"
+            className={tab === "import" ? "tab tab--active" : "tab"}
+            aria-current={tab === "import" ? "page" : undefined}
+            onClick={() => setTab("import")}
+          >
+            Import photo
+          </button>
+        </nav>
       </header>
 
       {error && (
@@ -82,7 +112,12 @@ export function App() {
         </div>
       )}
 
-      {game ? (
+      {/* Kept mounted while hidden, so switching tabs keeps the photo and corrections. */}
+      <main hidden={tab !== "import"}>
+        <PhotoImport onAccepted={acceptPhoto} />
+      </main>
+
+      {tab !== "play" ? null : game ? (
         <main className="layout">
           <Board game={game} onDrop={drop} recommended={recommended} />
           <aside className="panel">
@@ -115,7 +150,7 @@ export function App() {
               view={coach}
             />
             <h2>Moves</h2>
-            <MoveList moves={game.moves} />
+            <MoveList game={game} />
           </aside>
         </main>
       ) : (

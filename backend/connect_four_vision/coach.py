@@ -42,8 +42,8 @@ from .engine import (
     GameOverError,
     Grid,
     Player,
-    four_in_a_row_cells,
-    side_to_move,
+    Status,
+    valid_position,
 )
 
 CELLS = ROWS * COLUMNS
@@ -352,6 +352,7 @@ def _explain(
 def analyze(
     board: Grid,
     *,
+    to_move: Player | None = None,
     time_budget: float = 1.0,
     max_depth: int | None = None,
     cancelled: Callable[[], bool] = lambda: False,
@@ -359,6 +360,8 @@ def analyze(
 ) -> Analysis:
     """Rank every legal column of ``board`` (rows top-down) for the player to move.
 
+    ``to_move`` is only needed when both colours have the same number of pieces
+    and the side to move is not Red (see :func:`engine.check_position`).
     ``time_budget`` is in seconds. ``max_depth`` caps the search depth (useful
     for reproducible tests). ``cancelled`` is polled during the search; when it
     returns True the analysis stops and reports its last completed depth.
@@ -367,13 +370,12 @@ def analyze(
     that cannot occur and :class:`~connect_four_vision.engine.GameOverError`
     when someone has already won or the board is full.
     """
-    to_move = side_to_move(board)
-    if four_in_a_row_cells(board):
+    position = valid_position(board, to_move)
+    if position.status is not Status.IN_PROGRESS:
         raise GameOverError()
+    to_move = position.to_move
     current, mask, moves = _encode(board, to_move)
     empty = CELLS - moves
-    if empty == 0:
-        raise GameOverError()
 
     start = clock()
     deadline = start + time_budget

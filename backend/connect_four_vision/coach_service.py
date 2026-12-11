@@ -19,7 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 
 from . import coach
-from .engine import GameOverError, Grid, four_in_a_row_cells, side_to_move
+from .engine import GameOverError, Grid, Player, Status, valid_position
 
 # ------------------------------------------------------------ worker process
 
@@ -31,9 +31,12 @@ def _init_worker(latest_ticket) -> None:
     _latest_ticket = latest_ticket
 
 
-def _run_analysis(board: Grid, time_budget: float, ticket: int) -> coach.Analysis:
+def _run_analysis(
+    board: Grid, to_move: Player | None, time_budget: float, ticket: int
+) -> coach.Analysis:
     return coach.analyze(
         board,
+        to_move=to_move,
         time_budget=time_budget,
         cancelled=lambda: _latest_ticket.value != ticket,
     )
@@ -69,16 +72,17 @@ class CoachService:
         """Start the worker now, so the first analysis does not wait for it."""
         self._pool().submit(_ready).result()
 
-    def analyze(self, board: Grid, time_budget_ms: int) -> coach.Analysis:
+    def analyze(
+        self, board: Grid, time_budget_ms: int, to_move: Player | None = None
+    ) -> coach.Analysis:
         # Check the board here, so bad requests fail fast without the worker.
-        side_to_move(board)
-        if four_in_a_row_cells(board) or all(cell is not None for row in board for cell in row):
+        if valid_position(board, to_move).status is not Status.IN_PROGRESS:
             raise GameOverError()
 
         with self._latest_ticket.get_lock():
             self._latest_ticket.value += 1
             ticket = self._latest_ticket.value
-        args = (board, time_budget_ms / 1000, ticket)
+        args = (board, to_move, time_budget_ms / 1000, ticket)
         try:
             return self._pool().submit(_run_analysis, *args).result()
         except BrokenProcessPool:

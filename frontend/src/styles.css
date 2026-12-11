@@ -46,8 +46,44 @@ button {
 }
 
 .app-header p {
-  margin: 4px 0 20px;
+  margin: 4px 0 12px;
   color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- tabs */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  margin-bottom: -1px;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab--active {
+  border-color: var(--border);
+  border-bottom-color: var(--page);
+  background: var(--page);
+  color: var(--board);
+}
+
+.tab:focus-visible {
+  outline: 3px solid var(--board);
+  outline-offset: -3px;
 }
 
 .layout {
@@ -354,6 +390,15 @@ button {
   color: var(--muted);
 }
 
+.moves .moves__start {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.status__origin {
+  font-size: 0.85rem;
+}
+
 /* ---------------------------------------------------------------- coach */
 
 .coach {
@@ -556,4 +601,435 @@ button {
   .coach__note--busy::before {
     animation: none;
   }
+}
+
+/* ---------------------------------------------------------------- photo import */
+
+.import {
+  --uncertain: #ea580c;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.import__step {
+  padding: 16px clamp(10px, 3vw, 18px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.import__step h2 {
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+}
+
+.import__step .controls {
+  margin-top: 0;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.inline-error {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border: 1px solid #f1b6bb;
+  border-radius: 8px;
+  background: #fdecee;
+  color: #7a1520;
+}
+
+.synthetic-note {
+  margin: 0 0 10px;
+  padding: 6px 12px;
+  border-left: 4px solid #a855f7;
+  background: #f5efff;
+  font-size: 0.9rem;
+}
+
+button.primary {
+  border-color: var(--board);
+  background: var(--board);
+  color: #fff;
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--board-dark);
+  color: #fff;
+}
+
+.corner-help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.corner-help > div {
+  flex: 1 1 320px;
+}
+
+.corner-help p {
+  margin: 0 0 8px;
+}
+
+.corner-help__next {
+  font-weight: 600;
+  color: var(--board);
+}
+
+.order-diagram {
+  flex: none;
+  width: 150px;
+}
+
+.order-diagram__board {
+  fill: var(--board);
+}
+
+.order-diagram__hole {
+  fill: var(--hole);
+}
+
+.order-diagram__path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+
+.order-diagram__corner {
+  fill: var(--coach);
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.order-diagram__number {
+  fill: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.corner-picker {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 8px;
+  background: #222;
+  touch-action: none; /* dragging a marker must not scroll the page */
+  user-select: none;
+}
+
+.corner-picker--placing {
+  cursor: crosshair;
+}
+
+.corner-picker__outline {
+  stroke: #fff;
+  stroke-dasharray: 6 4;
+  opacity: 0.8;
+}
+
+.corner-marker {
+  cursor: grab;
+}
+
+.corner-marker--dragging {
+  cursor: grabbing;
+}
+
+.corner-marker:focus {
+  outline: none;
+}
+
+.corner-marker__grab {
+  fill: transparent;
+}
+
+.corner-marker__ring {
+  fill: rgb(21 128 61 / 0.15);
+  stroke: var(--coach-light);
+}
+
+.corner-marker:focus-visible .corner-marker__ring,
+.corner-marker--dragging .corner-marker__ring {
+  stroke: #fff;
+}
+
+.corner-marker__cross {
+  stroke: #fff;
+}
+
+.corner-marker__label {
+  fill: #fff;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--coach);
+  stroke-width: 0.25em;
+}
+
+.sample-dot circle {
+  stroke: #111;
+}
+
+.sample-dot--empty circle {
+  fill: #fff;
+}
+
+.sample-dot--red circle {
+  fill: var(--red);
+}
+
+.sample-dot--yellow circle {
+  fill: var(--yellow);
+}
+
+.sample-dot--uncertain circle {
+  fill: var(--uncertain);
+}
+
+.sample-dot .sample-dot__flag {
+  stroke: var(--uncertain);
+}
+
+.sample-dot--focus circle:first-of-type {
+  stroke: #fff;
+}
+
+.read-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: flex-start;
+  margin-top: 12px;
+}
+
+.rectified {
+  flex: 1 1 320px;
+  max-width: 460px;
+  border-radius: 8px;
+  background: #222;
+}
+
+.sample__disc {
+  fill: none;
+  stroke-width: 3;
+}
+
+.sample--empty .sample__disc {
+  stroke: rgb(255 255 255 / 0.9);
+  stroke-dasharray: 4 3;
+}
+
+.sample--red .sample__disc {
+  stroke: #fff;
+}
+
+.sample--yellow .sample__disc {
+  stroke: #111;
+}
+
+.sample--uncertain .sample__disc {
+  stroke: var(--uncertain);
+  stroke-width: 5;
+}
+
+.sample--focus .sample__disc {
+  stroke: #fff;
+  stroke-width: 5;
+  stroke-dasharray: none;
+}
+
+.sample__ring {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.sample__flag {
+  fill: var(--uncertain);
+  font-size: 26px;
+  font-weight: 800;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}
+
+.editor {
+  --ecell: clamp(34px, 9.5vw, 46px);
+  flex: none;
+}
+
+.editor__labels {
+  display: grid;
+  grid-template-columns: repeat(7, var(--ecell));
+  padding: 0 8px 4px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.editor__grid {
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--board);
+}
+
+.editor__row {
+  display: grid;
+  grid-template-columns: repeat(7, var(--ecell));
+}
+
+.editor-cell {
+  position: relative;
+  width: calc(var(--ecell) - 8px);
+  height: calc(var(--ecell) - 8px);
+  margin: 4px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--hole);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.3);
+  color: #fff;
+  font-weight: 800;
+  font-size: 1.15rem;
+  cursor: pointer;
+}
+
+.editor-cell--red {
+  background: var(--red);
+  box-shadow: none;
+}
+
+.editor-cell--yellow {
+  background: var(--yellow);
+  box-shadow: none;
+}
+
+.editor-cell--uncertain {
+  border: 3px dashed var(--uncertain);
+  background: #fff7ed;
+  color: var(--uncertain);
+}
+
+/* A small pencil-blue dot on holes the user has corrected. */
+.editor-cell--edited::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #7c3aed;
+}
+
+.editor-cell--win {
+  outline: 3px solid #fff;
+}
+
+.editor-cell--focus,
+.editor-cell:focus-visible {
+  outline: 3px solid var(--coach-light);
+  outline-offset: 1px;
+}
+
+.cell-detail {
+  min-height: 2.9em;
+  margin: 12px 0 0;
+  font-size: 0.88rem;
+}
+
+.validation {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.validation p {
+  margin: 0 0 8px;
+}
+
+.validation__todo {
+  color: #9a3412;
+}
+
+.validation__counts {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.validation__counts .disc + .disc,
+.validation__counts .disc:not(:first-child) {
+  margin-left: 10px;
+}
+
+.validation__ok {
+  color: #166534;
+  font-weight: 600;
+}
+
+.validation__problems {
+  margin: 0 0 8px;
+  padding: 8px 12px 8px 28px;
+  border: 1px solid #f1b6bb;
+  border-radius: 8px;
+  background: #fdecee;
+  color: #7a1520;
+}
+
+.turn-choice {
+  margin: 4px 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.turn-choice legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.turn-choice label {
+  margin-right: 16px;
+}
+
+.turn-choice input {
+  margin-right: 6px;
+}
+
+.turn-choice .hint {
+  margin: 4px 0 0;
+}
+
+.accept {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+}
+
+.accept button {
+  padding: 8px 16px;
+  border: 1px solid var(--board);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.accept button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.accept__coach input {
+  margin-right: 6px;
 }

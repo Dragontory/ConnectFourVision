@@ -6,10 +6,15 @@ export function GameStatus({ game }: { game: GameState }) {
   let headline: string;
   let detail: string;
 
+  const lastMove = game.first_move_number + game.moves.length - 1;
+  const endedAtStart = game.moves.length === 0; // e.g. a photo of a finished game
+
   if (game.status === "won" && game.winner) {
     disc = `disc--${game.winner}`;
     headline = `${playerName(game.winner)} wins!`;
-    detail = `Four in a row on move ${game.moves.length}. Undo to take it back, or start a new game.`;
+    detail = endedAtStart
+      ? "The position already has four in a row. Start a new game or import another photo."
+      : `Four in a row on move ${lastMove}. Undo to take it back, or start a new game.`;
   } else if (game.status === "draw") {
     disc = "disc--empty";
     headline = "Draw";
@@ -17,7 +22,7 @@ export function GameStatus({ game }: { game: GameState }) {
   } else {
     disc = `disc--${game.current_player}`;
     headline = `${playerName(game.current_player!)} to move`;
-    detail = `Move ${game.moves.length + 1}. Click a column or press 1–7.`;
+    detail = `Move ${lastMove + 1}. Click a column or press 1–7.`;
   }
 
   return (
@@ -26,6 +31,12 @@ export function GameStatus({ game }: { game: GameState }) {
       <div>
         <strong>{headline}</strong>
         <p>{detail}</p>
+        {game.origin === "photo" && (
+          <p className="status__origin">
+            Started from a photo with {game.first_move_number - 1} pieces. Their order is unknown, so
+            Undo stops at the photo.
+          </p>
+        )}
       </div>
     </div>
   );

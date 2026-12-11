@@ -1,7 +1,7 @@
 """Connect Four rules engine.
 
-This module is deliberately independent of the web API and the UI so that the
-coach (search) and vision (board reading) features can reuse it later.
+This module is deliberately independent of the web API and the UI, so the
+coach (search) and vision (board reading) features reuse it.
 
 Conventions
 -----------
@@ -10,7 +10,8 @@ Conventions
   row, matching how a front-facing photo of the board is read.
 * Columns are indexed 0-6 in code. Anything shown to a person (including the
   messages of the exceptions below) uses the labels 1-7.
-* Red always moves first.
+* A new game starts empty with Red to move. A game can also start from a
+  position, such as one read from a photo; its earlier moves are unknown.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ class Player(str, Enum):
         return self.value.capitalize()
 
 
-FIRST_PLAYER = Player.RED
+FIRST_PLAYER = Player.RED  # who moves first in a new game
 
 
 class Status(str, Enum):
@@ -55,6 +56,7 @@ class Move:
 
 Cell = tuple[int, int]  # (row, column)
 Grid = Sequence[Sequence[Player | None]]  # rows top-down, as returned by ConnectFour.board
+Board = tuple[tuple[Player | None, ...], ...]
 
 
 class ConnectFourError(Exception):
@@ -86,12 +88,22 @@ class GameOverError(IllegalMoveError):
 
 
 class NothingToUndoError(ConnectFourError):
-    def __init__(self) -> None:
-        super().__init__("There are no moves to undo.")
+    def __init__(self, from_position: bool = False) -> None:
+        if from_position:
+            super().__init__(
+                "Nothing to undo: the game started from this position, and the order of "
+                "its earlier moves is unknown."
+            )
+        else:
+            super().__init__("There are no moves to undo.")
 
 
 class InvalidBoardError(ConnectFourError):
-    """A board snapshot that cannot occur in a game where Red moves first."""
+    """A board that cannot occur in a game. ``problems`` lists every reason found."""
+
+    def __init__(self, problems: str | Sequence[str]) -> None:
+        self.problems = (problems,) if isinstance(problems, str) else tuple(problems)
+        super().__init__(" ".join(self.problems))
 
 
 # Directions as (row step, column step). Each line is scanned both ways.
@@ -103,68 +115,200 @@ _DIRECTIONS: tuple[tuple[int, int], ...] = (
 )
 
 
-def side_to_move(board: Grid) -> Player:
-    """Check a board snapshot and return the player whose turn it is.
+def four_in_a_row_cells(board: Grid, player: Player | None = None) -> tuple[Cell, ...]:
+    """Every cell that is part of a line of four or more, sorted.
 
-    Checks the shape, the cell values, gravity (no piece above an empty hole)
-    and the piece counts (Red moves first, so Red has as many pieces as Yellow
-    or one more). It does not check whether a game is already over; use
-    :func:`four_in_a_row_cells` for that. Raises :class:`InvalidBoardError`.
+    With ``player``, only that player's lines count.
     """
-    if len(board) != ROWS or any(len(row) != COLUMNS for row in board):
-        raise InvalidBoardError(f"A board must have {ROWS} rows of {COLUMNS} cells.")
-    counts = {Player.RED: 0, Player.YELLOW: 0}
-    for column in range(COLUMNS):
-        seen_piece = False
-        for row in range(ROWS):  # top-down
-            cell = board[row][column]
-            if cell is None:
-                if seen_piece:
-                    raise InvalidBoardError(
-                        f"Column {column + 1} has a piece floating above an empty hole."
-                    )
-            elif isinstance(cell, Player):
-                seen_piece = True
-                counts[cell] += 1
-            else:
-                raise InvalidBoardError(f"{cell!r} is not a valid cell; expected red, yellow or empty.")
-    red, yellow = counts[Player.RED], counts[Player.YELLOW]
-    if red == yellow:
-        return Player.RED
-    if red == yellow + 1:
-        return Player.YELLOW
-    raise InvalidBoardError(
-        f"Red moves first, so Red must have as many pieces as Yellow or one more "
-        f"(found {red} red and {yellow} yellow)."
-    )
-
-
-def four_in_a_row_cells(board: Grid) -> tuple[Cell, ...]:
-    """Every cell that is part of a line of four or more of one colour, sorted."""
     cells: set[Cell] = set()
     for row in range(ROWS):
         for column in range(COLUMNS):
-            player = board[row][column]
-            if player is None:
+            owner = board[row][column]
+            if owner is None or (player is not None and owner is not player):
                 continue
             for d_row, d_col in _DIRECTIONS:
                 line = [(row + i * d_row, column + i * d_col) for i in range(CONNECT)]
                 if all(
-                    0 <= r < ROWS and 0 <= c < COLUMNS and board[r][c] is player for r, c in line
+                    0 <= r < ROWS and 0 <= c < COLUMNS and board[r][c] is owner for r, c in line
                 ):
                     cells.update(line)
     return tuple(sorted(cells))
 
 
+# ------------------------------------------------------------------ positions
+
+
+@dataclass(frozen=True)
+class Position:
+    """A board plus whose turn it is, checked against the rules.
+
+    Build one with :func:`check_position`. When ``problems`` is not empty the
+    board cannot occur in a real game, and the other fields are best guesses.
+    """
+
+    board: Board
+    to_move: Player  # for a finished position: the player who would move next
+    turn_from_counts: bool  # False when the counts are equal and either player could be next
+    status: Status
+    winner: Player | None
+    winning_cells: tuple[Cell, ...]
+    red: int  # number of red pieces
+    yellow: int
+    problems: tuple[str, ...]
+
+    @property
+    def pieces(self) -> int:
+        return self.red + self.yellow
+
+
+def _check_shape(board: Grid) -> Board:
+    if len(board) != ROWS or any(len(row) != COLUMNS for row in board):
+        raise InvalidBoardError(f"A board must have {ROWS} rows of {COLUMNS} cells.")
+    for row in board:
+        for cell in row:
+            if cell is not None and not isinstance(cell, Player):
+                raise InvalidBoardError(
+                    f"{cell!r} is not a valid cell; expected red, yellow or empty."
+                )
+    return tuple(tuple(row) for row in board)
+
+
+def _could_be_last_move(board: Board, winner: Player) -> bool:
+    """Is there a top piece whose removal leaves ``winner`` without four in a row?
+
+    The game ends at the first line of four, so all of the winner's lines must
+    pass through the piece played last, which sits on top of its column.
+    """
+    for column in range(COLUMNS):
+        for row in range(ROWS):
+            if board[row][column] is None:
+                continue
+            if board[row][column] is winner:
+                before = [list(r) for r in board]
+                before[row][column] = None
+                if not four_in_a_row_cells(before, winner):
+                    return True
+            break  # only the top piece of each column can be the last move
+    return False
+
+
+def check_position(board: Grid, to_move: Player | None = None) -> Position:
+    """Check a board against the rules and work out whose turn it is.
+
+    ``to_move`` is only needed when Red and Yellow have the same number of
+    pieces and nobody has won; then either player could be next. Otherwise the
+    counts decide it, and a conflicting ``to_move`` is reported as a problem.
+    Without it, Red is assumed, since Red moves first in a new game.
+
+    Raises :class:`InvalidBoardError` only for a malformed grid (wrong size or
+    unknown cell values). Rule violations are listed in ``Position.problems``.
+    """
+    grid = _check_shape(board)
+    problems: list[str] = []
+
+    for column in range(COLUMNS):
+        seen_piece = False
+        for row in range(ROWS):  # top-down
+            if grid[row][column] is not None:
+                seen_piece = True
+            elif seen_piece:
+                problems.append(f"Column {column + 1} has a piece floating above an empty hole.")
+                break
+
+    red = sum(cell is Player.RED for row in grid for cell in row)
+    yellow = sum(cell is Player.YELLOW for row in grid for cell in row)
+    counts_ok = abs(red - yellow) <= 1
+    if not counts_ok:
+        problems.append(
+            f"Red has {red} pieces and Yellow has {yellow}. Players take turns, so the "
+            "counts can differ by at most one."
+        )
+
+    red_lines = four_in_a_row_cells(grid, Player.RED)
+    yellow_lines = four_in_a_row_cells(grid, Player.YELLOW)
+    winner: Player | None = None
+    if red_lines and yellow_lines:
+        problems.append("Red and Yellow both have four in a row, but the game ends at the first one.")
+    elif red_lines or yellow_lines:
+        winner = Player.RED if red_lines else Player.YELLOW
+        if not _could_be_last_move(grid, winner):
+            problems.append(
+                f"{winner.label} has lines of four that no single last move could have made, "
+                "so the game would have ended earlier."
+            )
+
+    # Whose turn is it?
+    if red > yellow:
+        from_counts: Player | None = Player.YELLOW
+    elif yellow > red:
+        from_counts = Player.RED
+    else:
+        from_counts = None
+    if winner is not None and counts_ok:
+        # The winner played the last piece, so the other player would move next.
+        if from_counts is winner:
+            problems.append(
+                f"{winner.label} has four in a row, so {winner.label} moved last, yet "
+                f"{winner.label} has fewer pieces than {winner.opponent.label}."
+            )
+        else:
+            from_counts = winner.opponent
+    if to_move is not None and from_counts is not None and to_move is not from_counts and counts_ok:
+        reason = (
+            f"{winner.label} has four in a row" if winner is not None else "the piece counts say otherwise"
+        )
+        problems.append(f"It cannot be {to_move.label}'s turn: {reason}.")
+
+    full = red + yellow == ROWS * COLUMNS
+    if winner is not None:
+        status = Status.WON
+    elif full:
+        status = Status.DRAW
+    else:
+        status = Status.IN_PROGRESS
+
+    return Position(
+        board=grid,
+        to_move=from_counts or to_move or FIRST_PLAYER,
+        turn_from_counts=from_counts is not None,
+        status=status,
+        winner=winner,
+        winning_cells=red_lines or yellow_lines,
+        red=red,
+        yellow=yellow,
+        problems=tuple(problems),
+    )
+
+
+def valid_position(board: Grid, to_move: Player | None = None) -> Position:
+    """Like :func:`check_position`, but raises :class:`InvalidBoardError` on any problem."""
+    position = check_position(board, to_move)
+    if position.problems:
+        raise InvalidBoardError(position.problems)
+    return position
+
+
+EMPTY_POSITION = valid_position([[None] * COLUMNS for _ in range(ROWS)])
+
+
+# ----------------------------------------------------------------------- game
+
+
 class ConnectFour:
     """A game of Connect Four: board, move history, turn and outcome."""
 
-    def __init__(self) -> None:
-        self._grid: list[list[Player | None]] = [[None] * COLUMNS for _ in range(ROWS)]
-        self._heights: list[int] = [0] * COLUMNS
+    def __init__(self, start: Position = EMPTY_POSITION) -> None:
+        if start.problems:
+            raise InvalidBoardError(start.problems)
+        self._start = start
+        self._grid: list[list[Player | None]] = [list(row) for row in start.board]
+        self._heights: list[int] = [
+            sum(start.board[row][column] is not None for row in range(ROWS))
+            for column in range(COLUMNS)
+        ]
         self._moves: list[Move] = []
-        self._winner: Player | None = None
-        self._winning_cells: tuple[Cell, ...] = ()
+        self._winner: Player | None = start.winner
+        self._winning_cells: tuple[Cell, ...] = start.winning_cells
 
     @classmethod
     def from_moves(cls, columns: Iterable[int]) -> ConnectFour:
@@ -174,15 +318,26 @@ class ConnectFour:
             game.play(column)
         return game
 
+    @classmethod
+    def from_position(cls, board: Grid, to_move: Player | None = None) -> ConnectFour:
+        """Start a game from ``board`` (see :func:`check_position` for ``to_move``)."""
+        return cls(valid_position(board, to_move))
+
     # ------------------------------------------------------------------ queries
 
     @property
-    def board(self) -> tuple[tuple[Player | None, ...], ...]:
+    def start(self) -> Position:
+        """The position the game started from: empty, or e.g. read from a photo."""
+        return self._start
+
+    @property
+    def board(self) -> Board:
         """An immutable snapshot of the grid, top row first."""
         return tuple(tuple(row) for row in self._grid)
 
     @property
     def moves(self) -> tuple[Move, ...]:
+        """Moves played since the start position."""
         return tuple(self._moves)
 
     @property
@@ -198,7 +353,7 @@ class ConnectFour:
     def status(self) -> Status:
         if self._winner is not None:
             return Status.WON
-        if len(self._moves) == ROWS * COLUMNS:
+        if all(height == ROWS for height in self._heights):
             return Status.DRAW
         return Status.IN_PROGRESS
 
@@ -211,7 +366,8 @@ class ConnectFour:
         """The player to move, or ``None`` once the game has ended."""
         if self.is_over:
             return None
-        return FIRST_PLAYER if len(self._moves) % 2 == 0 else FIRST_PLAYER.opponent
+        first = self._start.to_move
+        return first if len(self._moves) % 2 == 0 else first.opponent
 
     def is_column_full(self, column: int) -> bool:
         self._check_column(column)
@@ -252,9 +408,12 @@ class ConnectFour:
         return move
 
     def undo(self) -> Move:
-        """Take back the most recent move, including a winning or drawing move."""
+        """Take back the most recent move, including a winning or drawing move.
+
+        Moves before the start position are unknown and cannot be undone.
+        """
         if not self._moves:
-            raise NothingToUndoError()
+            raise NothingToUndoError(from_position=self._start.pieces > 0)
         move = self._moves.pop()
         self._grid[move.row][move.column] = None
         self._heights[move.column] -= 1
@@ -265,6 +424,7 @@ class ConnectFour:
         return move
 
     def reset(self) -> None:
+        """Start a new, empty game."""
         self.__init__()
 
     # ---------------------------------------------------------------- internals
