@@ -289,7 +289,7 @@ A move is recorded only when **both** of these hold:
 1. **Exactly one legal drop.** One new piece is visible, in the hole a piece dropped into that column would land in, in the colour of the player to move, and every other hole matches the game so far. For tracking, a piece must fill at least 80% of the sampled disc (photos need 50%), so a hand or sleeve of roughly the right colour reads as unclear rather than as a piece.
 2. **Stable.** The same reading appears in **3 frames in a row, spanning at least 0.4 seconds**.
 
-The time recorded with a move is when its piece was first seen. That is seconds into the recording, or seconds since **Start tracking** for a camera.
+The time recorded with a move is when its piece was first seen. That is seconds into the recording, or, for a camera, seconds since **Start tracking**, not counting time with the camera off. This keeps move times in step with the kept camera video, which leaves out the same time.
 
 What does **not** become a move:
 
@@ -319,12 +319,17 @@ If the board goes back to matching the game (for example, a wrongly dropped piec
 
 ### Controls
 
-- **Pause / Resume** (camera): frames are ignored while paused. Moves made meanwhile show up as missed moves when you resume. Switching to another tab pauses the camera as well, and coming back resumes it.
+- **Turn camera off / Turn camera on** (camera, above the picture): turning the camera off really releases it, so its light goes off. Tracking pauses, and the game so far, the corners and any still you took are kept.
+  - Turning it on carries on where you were, with no need to recalibrate if the camera and board have not moved.
+  - Moves made while it was off are checked as on **Resume**: a single new piece is recorded as usual, and more than one shows up as missed moves.
+  - If the camera comes back with a picture of a different shape (another camera was picked), you are asked to click the corners again.
+- **The camera is on only while you can see it.** Switching to another tab of the app, or to another browser tab, or minimising the browser, turns the camera off. Coming back turns it on again and carries on tracking, unless you turned it off yourself, in which case it stays off until you press **Turn camera on**.
+- **Pause / Resume** (camera): frames are ignored while paused, but the camera stays on. Moves made meanwhile show up as missed moves when you resume.
 - **Pause analysis / Continue analysis** (recording): a recording is analysed at 5 frames per second of video, as fast as the computer allows (the demo recording takes about 30 seconds). It is read from start to end. Analysis pauses by itself when the board has been out of sync for 2 seconds, so you can resync at that point.
 - **Recalibrate**: click the corners again; the game so far is kept.
 - **Replay in Play tab**: copies the tracked game, every segment with its move times, to the Play tab, with its video, and turns the coach on. See [Replay and review](#replay-and-review). You can come back and keep tracking; press it again for the latest moves.
 - **Change source**: stops the camera or closes the recording.
-- **Keep the camera video for the replay** (on the first screen, on by default): records the camera in the browser while tracking, so the replay can show it. It stays in the browser tab's memory, about 7.5 MB a minute, and is never uploaded. Use **Save video** in the Play tab to keep it.
+- **Keep the camera video for the replay** (on the first screen, on by default): records the camera in the browser while tracking, so the replay can show it. The time with the camera off is left out, so it stays one video. It stays in the browser tab's memory, about 7.5 MB a minute, and is never uploaded. Use **Save video** in the Play tab to keep it.
 
 ### Camera permissions
 
@@ -350,7 +355,7 @@ If the board goes back to matching the game (for example, a wrongly dropped piec
   & "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" --user-data-dir="$env:TEMP\cfv-fake-camera" --use-fake-device-for-media-stream --use-file-for-fake-video-capture="$PWD\camera.y4m" http://localhost:5173
   ```
 
-  Then choose **Track live → Use camera**, take a still and click the corners. If the first moves are played before you press **Start tracking**, the tracker sees pieces already on the board and offers **Start from this position**. The fake camera loops when the file ends, so the board empties and the tracker reports it as out of sync.
+  Then choose **Track live → Use camera**, take a still and click the corners. If the first moves are played before you press **Start tracking**, the tracker sees pieces already on the board and offers **Start from this position**. The fake camera loops when the file ends, so the board empties and the tracker reports it as out of sync. It also starts the file again each time the camera is turned back on, for example after you switch tabs, with the same effect. A real camera shows the board as it is.
 
 ## Replay and review
 
@@ -690,7 +695,7 @@ What these measured is listed under [Synthetic fixtures](#synthetic-fixtures), f
 
 **Frontend build:** passes on Windows and Linux (TypeScript type check and Vite build).
 
-**In the browser (Edge on Windows):** the [60-second demo](#60-second-demo), the walkthrough of every tab, and the camera path with a fake webcam (see [Running without hardware](#running-without-hardware)) were all run against the real app. These runs used synthetic input only.
+**In the browser (Edge on Windows):** the [60-second demo](#60-second-demo), the walkthrough of every tab, and the camera path with a fake webcam (see [Running without hardware](#running-without-hardware)), including turning the camera off and on, were all run against the real app. These runs used synthetic input only.
 
 **Physical board: no checks yet.** No photo of a real board, no real webcam and no phone video has been tried. Until someone runs the [Physical-board checks](#physical-board-checks), treat photo reading and tracking as working on synthetic input only.
 
@@ -805,6 +810,7 @@ Measured on synthetic photos only:
 | The camera off while 3 moves are played | reported as "3 new pieces appeared at once"; nothing guessed; after a resync, the next moves go into segment 2 |
 | In Edge: the demo recording, and a fake webcam playing generated frames, with a pause that misses 2 moves | moves exactly once; the missed moves are reported; the resync works |
 | In Edge: the demo game played in real time through a fake webcam (the Y4M file from [Running without hardware](#running-without-hardware)) | all 13 moves exactly once, then game over |
+| In Edge, with a fake webcam, the camera is turned off and on: by leaving the tab while calibrating and while tracking, with **Turn camera off/on**, and by hiding the browser tab (simulated with a `visibilitychange` event) | 25 of 25 checks pass. The camera is released each time and comes back on return, but not after **Turn camera off**. The still, the corners and the game are kept, and a move made after the camera came back is recorded. The kept video is one file that matches the move clock to 0.02 s, with the 12 s the camera was off left out of both. |
 
 Synthetic photos are cleaner than real ones: no lens distortion, no motion blur, perfectly uniform pieces, and no reflections from the plastic frame. **Good results here do not show that real photos will work.**
 
@@ -836,7 +842,8 @@ If holes are read wrongly, the colour shares shown on hover usually say why. Typ
 3. Play a few moves normally. Each should appear in the move list about half a second after your hand leaves the board.
 4. Hold your hand in front of the board for a few seconds. Expect **View blocked** or **Out of sync**, and nothing recorded. Take it away, and tracking resumes.
 5. Press **Pause**, play two moves, press **Resume**. Expect **Out of sync: 2 new pieces appeared at once**. Then **Resync…** → **Resync from this position**.
-6. Note anything recorded wrongly or missed, with the lighting and camera you used. You can also record the session with your phone and analyse the file with **Upload recording…**.
+6. Switch to the **Play** tab: the camera's light should go off. Play one move on the board, then come back to **Track live**. The camera comes back on, and the move is recorded without recalibrating.
+7. Note anything recorded wrongly or missed, with the lighting and camera you used. You can also record the session with your phone and analyse the file with **Upload recording…**.
 
 ## Known failure cases
 
@@ -858,7 +865,7 @@ Known ways the app fails or misleads, and what to do about each. Most come from 
 - **Missed moves lose their order.** If the camera misses several moves (paused, blocked or switched tab), the tracker stops at **Out of sync** and a resync starts a new segment. The order of the missed moves is unknown and is never guessed, so the review cannot check them.
 - **No undo while tracking.** Taking a piece back out of the board shows up as out of sync. Resync from the new position.
 - **Speed.** Reading a 960 × 540 frame took about 8 ms in the backend on a laptop CPU, plus the time to send it from the browser. A camera is sampled at up to 5 frames per second, so a move is recorded about half a second after the hand clears.
-- **The fake webcam loops.** When the Y4M file ends the board empties, and the tracker reports it as out of sync.
+- **The fake webcam loops.** When the Y4M file ends the board empties, and the tracker reports it as out of sync. The same happens each time the fake camera is turned back on (after switching tabs, for example), because it starts the file again.
 
 **Video**
 

@@ -10,8 +10,20 @@ import { PositionReview, usePositionReview } from "./PositionReview";
 import { MoveList } from "./MoveList";
 
 type Source =
-  | { kind: "camera"; stream: MediaStream }
+  | { kind: "camera"; stream: MediaStream | null } // null while the camera is turned off
   | { kind: "recording"; url: string; name: string; synthetic: boolean; blob: Blob };
+
+const CAMERA: MediaStreamConstraints = { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+
+/**
+ * Why the camera is off, and what to restore when it comes back. "away": this tab was left (or the
+ * browser tab hidden), so it comes back by itself; "user": it stays off until turned on again.
+ */
+interface CameraOff {
+  reason: "away" | "user";
+  wasRunning: boolean;
+  since: number; // performance.now(): the time off is left out of move times and the kept video
+}
 
 /** The video a tracked game's move times refer to, handed to the replay. */
 export interface TrackedVideo {
@@ -22,9 +34,12 @@ export interface TrackedVideo {
   recorded: boolean;
 }
 
-// Camera video kept for the replay: VP8 is quick to encode on a laptop CPU.
+// Camera video kept for the replay: VP8 is quick to encode on a laptop CPU. It is recorded from a
+// canvas the camera is copied onto, so that one video can pause while the camera is off and carry on
+// from a new camera stream when it is turned on again.
 const RECORDING_TYPES = ["video/webm;codecs=vp8", "video/webm"];
 const RECORDING_BITS_PER_SECOND = 1_000_000; // about 7.5 MB a minute
+const RECORDING_FPS = 30;
 const canRecord = typeof MediaRecorder !== "undefined";
 
 function recordingName(started: Date): string {
@@ -80,7 +95,7 @@ function cameraError(error: unknown): string {
 const labelsToCells = (labels: CellLabel[][]): EditorCell[][] => labels.map((row) => row.map(fromLabel));
 
 interface TrackViewProps {
-  /** False while another tab is shown: a running camera is paused meanwhile. */
+  /** False while another tab is shown: the camera is turned off meanwhile, and on again on return. */
   active: boolean;
   /** The tracked game, loaded into the replay, with its video when there is one. */
   onOpenInPlay: (game: SessionState, video: TrackedVideo | null) => void;
@@ -96,9 +111,22 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
   const [keepVideo, setKeepVideo] = useState(canRecord);
   const recorder = useRef<MediaRecorder | null>(null);
   const recorded = useRef<{ chunks: Blob[]; started: Date }>({ chunks: [], started: new Date() });
+  const recordCanvas = useRef<HTMLCanvasElement | null>(null);
+  const drawId = useRef(0);
   const [videoReady, setVideoReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+
+  // The camera is on only while this tab is on screen, or until you turn it off.
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
+  const onScreen = active && pageVisible;
+  const onScreenRef = useRef(onScreen);
+  onScreenRef.current = onScreen;
+  const cameraOff = useRef<CameraOff | null>(null);
+  const cameraBack = useRef<CameraOff | null>(null); // turned on again; settled once its picture arrives
+  const turningOn = useRef(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraNote, setCameraNote] = useState<string | null>(null);
 
   // Calibration: corners clicked on a still frame.
   const [calibrating, setCalibrating] = useState(false);
@@ -116,8 +144,10 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
   const [finished, setFinished] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [progress, setProgress] = useState({ time: 0, duration: 0 });
+  const runningRef = useRef(false);
+  runningRef.current = running;
   const loopId = useRef(0);
-  const clock = useRef(0); // camera: performance.now() when tracking started
+  const clock = useRef(0); // camera: performance.now() when tracking started, moved on by the time the camera was off
   const nextIndex = useRef(0); // recording: index of the next frame to analyse
   const sizeRef = useRef<FrameSize | null>(null);
   sizeRef.current = size;
@@ -137,6 +167,9 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
 
   const tracking = track?.active === true && !calibrating;
   const isCamera = source?.kind === "camera";
+  const cameraOn = source?.kind === "camera" && source.stream !== null;
+  const trackRef = useRef(track);
+  trackRef.current = track;
 
   // ---------------------------------------------------------- sources
 
@@ -145,26 +178,60 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     setRunning(false);
   }, []);
 
-  const stopRecorder = useCallback(() => {
-    if (recorder.current?.state === "recording") recorder.current.stop();
-    recorder.current = null;
-    recorded.current = { chunks: [], started: new Date() };
+  const stopDrawing = useCallback(() => {
+    drawId.current++;
   }, []);
 
-  const startRecorder = (stream: MediaStream) => {
+  /** Copy the camera picture onto the recorded canvas, up to RECORDING_FPS times a second. */
+  const startDrawing = useCallback(() => {
+    const id = ++drawId.current;
+    let last = -Infinity;
+    const draw = (now: number) => {
+      if (drawId.current !== id) return;
+      const video = videoRef.current;
+      const canvas = recordCanvas.current;
+      if (!video || !canvas) return;
+      if (now - last >= 1000 / RECORDING_FPS - 4 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+        last = now;
+      }
+      requestAnimationFrame(draw);
+    };
+    requestAnimationFrame(draw);
+  }, []);
+
+  const stopRecorder = useCallback(() => {
+    stopDrawing();
+    if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
+    recorder.current = null;
+    recordCanvas.current = null;
+    recorded.current = { chunks: [], started: new Date() };
+  }, [stopDrawing]);
+
+  const startRecorder = () => {
     stopRecorder();
-    if (!canRecord || !keepVideo) return;
+    const video = videoRef.current;
+    if (!canRecord || !keepVideo || !video) return;
     const mimeType = RECORDING_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
     try {
-      const next = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: RECORDING_BITS_PER_SECOND });
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const next = new MediaRecorder(canvas.captureStream(RECORDING_FPS), {
+        mimeType,
+        videoBitsPerSecond: RECORDING_BITS_PER_SECOND,
+      });
       const store = { chunks: [] as Blob[], started: new Date() };
       next.ondataavailable = (event) => {
         if (event.data.size > 0) store.chunks.push(event.data);
       };
+      recordCanvas.current = canvas;
       next.start(1000);
       recorder.current = next;
       recorded.current = store;
+      startDrawing();
     } catch {
+      recordCanvas.current = null;
       setNotice("This browser can't record the camera, so the replay will have no video. Tracking works as usual.");
     }
   };
@@ -176,7 +243,7 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
       return { blob: current.blob, name: current.name, synthetic: current.synthetic, recorded: false };
     const active = recorder.current;
     if (!active) return null;
-    if (active.state === "recording") {
+    if (active.state !== "inactive") {
       await new Promise<void>((resolve) => {
         active.addEventListener("dataavailable", () => resolve(), { once: true });
         active.requestData(); // everything recorded so far; recording carries on
@@ -196,11 +263,14 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     stopLoop();
     stopRecorder();
     const current = sourceRef.current;
-    if (current?.kind === "camera") current.stream.getTracks().forEach((t) => t.stop());
+    if (current?.kind === "camera") current.stream?.getTracks().forEach((t) => t.stop());
     if (current?.kind === "recording") URL.revokeObjectURL(current.url);
     sourceRef.current = null;
+    cameraOff.current = null;
+    cameraBack.current = null;
     setSource(null);
     setVideoReady(false);
+    setCameraNote(null);
     setTrack(null);
     setStill(null);
     setCalibrating(false);
@@ -212,6 +282,7 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
   const chooseSource = (next: Source) => {
     closeSource();
     setError(null);
+    sourceRef.current = next;
     setSource(next);
     setCalibrating(true);
     setCorners([]);
@@ -229,11 +300,9 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     setBusy("Waiting for camera permission…");
     setError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
+      const stream = await navigator.mediaDevices.getUserMedia(CAMERA);
       chooseSource({ kind: "camera", stream });
+      if (!onScreenRef.current) void turnCameraOff("away"); // the tab was left while the browser asked
     } catch (caught) {
       setError(cameraError(caught));
     } finally {
@@ -272,6 +341,10 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     };
     const failed = () =>
       setError("This browser can't play that video. Use MP4 (H.264) or WebM, or try the demo recording.");
+    if (source.kind === "camera" && !source.stream) {
+      video.srcObject = null; // the camera is off
+      return;
+    }
     video.addEventListener("loadeddata", ready, { once: true });
     video.addEventListener("error", failed, { once: true });
     if (source.kind === "camera") {
@@ -337,11 +410,14 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     setError(null);
     try {
       if (track?.active) {
-        setTrack(await api.recalibrate(placed, size.width, size.height));
+        let state = await api.recalibrate(placed, size.width, size.height);
+        // The camera's frames are read again from here on, so a pause (say, for the camera being off) ends.
+        if (source.kind === "camera" && state.status === "paused") state = await api.resumeTracking();
+        setTrack(state);
       } else {
         setTrack(await api.startTracking(placed, size.width, size.height, source.kind));
         clock.current = performance.now(); // move times count from here; so does the kept video
-        if (source.kind === "camera") startRecorder(source.stream);
+        if (source.kind === "camera") startRecorder();
         nextIndex.current = 0;
         setFinished(false);
       }
@@ -449,18 +525,113 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     }
   };
 
-  // A camera pauses while another tab is shown, and resumes when you come back.
-  const pausedForTab = useRef(false);
-  useEffect(() => {
-    if (!active && running && isCamera) {
-      pausedForTab.current = true;
-      void pause();
-    } else if (active && pausedForTab.current) {
-      pausedForTab.current = false;
-      void resume();
+  // ------------------------------------------------------- camera on/off
+
+  /** Release the camera (its light goes off). Tracking pauses; the kept video pauses with it. */
+  const turnCameraOff = useCallback(
+    async (reason: CameraOff["reason"]) => {
+      const current = sourceRef.current;
+      if (current?.kind !== "camera" || !current.stream) return;
+      // Turned off again before the camera's picture came back: that earlier time off carries on.
+      const back = cameraBack.current;
+      cameraBack.current = null;
+      const wasRunning = back?.wasRunning ?? runningRef.current;
+      stopLoop();
+      stopDrawing();
+      if (recorder.current?.state === "recording") recorder.current.pause();
+      current.stream.getTracks().forEach((t) => t.stop());
+      cameraOff.current = { reason, wasRunning, since: back?.since ?? performance.now() };
+      const off: Source = { kind: "camera", stream: null };
+      sourceRef.current = off;
+      setSource(off);
+      setVideoReady(false);
+      setCameraNote(null);
+      if (wasRunning && trackRef.current?.active && trackRef.current.status !== "paused") {
+        try {
+          setTrack(await api.pauseTracking());
+        } catch (caught) {
+          setError(errorText(caught));
+        }
+      }
+    },
+    [stopLoop, stopDrawing],
+  );
+
+  const turnCameraOn = async () => {
+    const off = cameraOff.current;
+    if (!off || turningOn.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Camera access needs a secure page: open the app at http://localhost:5173 (not an IP address).");
+      return;
     }
-    // Only a change of tab matters here.
-  }, [active]);
+    turningOn.current = true;
+    setCameraBusy(true);
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(CAMERA);
+      if (cameraOff.current !== off || sourceRef.current?.kind !== "camera") {
+        stream.getTracks().forEach((t) => t.stop()); // the source was closed meanwhile
+        return;
+      }
+      if (!onScreenRef.current) {
+        stream.getTracks().forEach((t) => t.stop()); // the tab was left meanwhile: turn on when back
+        off.reason = "away";
+        return;
+      }
+      cameraOff.current = null;
+      cameraBack.current = off;
+      const next: Source = { kind: "camera", stream };
+      sourceRef.current = next;
+      setSource(next);
+    } catch (caught) {
+      setError(cameraError(caught));
+    } finally {
+      turningOn.current = false;
+      setCameraBusy(false);
+    }
+  };
+
+  // Once the camera's picture is back: carry on where it left off.
+  useEffect(() => {
+    const back = cameraBack.current;
+    const video = videoRef.current;
+    if (!back || !videoReady || !video || source?.kind !== "camera" || !source.stream) return;
+    cameraBack.current = null;
+    // Leave the time off out of move times, as it is left out of the kept video.
+    clock.current += performance.now() - back.since;
+    if (recorder.current?.state === "paused") {
+      recorder.current.resume();
+      startDrawing();
+    }
+    // The corners only fit a picture of the same shape (another camera may have been picked).
+    const calibrated = sizeRef.current;
+    const now = frameSize(video);
+    const reshaped = calibrated !== null && Math.abs(now.width / now.height - calibrated.width / calibrated.height) > 0.01;
+    if (reshaped && (still !== null || trackRef.current?.active)) {
+      setCameraNote("The camera came back with a picture of a different shape, so click the four corners again.");
+      if (trackRef.current?.active) void recalibrate();
+      else void takeStill();
+      setCorners([]); // after recalibrate(), which offers the old corners
+      setPlaced([]);
+      return;
+    }
+    if (back.wasRunning) void resume();
+    // Runs when the new camera picture is ready.
+  }, [videoReady, source]);
+
+  // The camera is on only while this tab is on screen: leaving it (or hiding the browser tab) turns
+  // the camera off, and coming back turns it on again unless you turned it off yourself.
+  useEffect(() => {
+    const changed = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", changed);
+    return () => document.removeEventListener("visibilitychange", changed);
+  }, []);
+
+  useEffect(() => {
+    if (!onScreen) void turnCameraOff("away");
+    else if (cameraOff.current?.reason === "away") void turnCameraOn();
+    // Only going off or on screen matters here.
+  }, [onScreen]);
 
   // ------------------------------------------------------------- resync
 
@@ -555,18 +726,52 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
         <div className="track__layout">
           <section className="track__camera">
             <div className="track__header">
-              <strong>{source.kind === "camera" ? "Camera" : source.name}</strong>
-              <button type="button" className="link-button" onClick={closeSource}>
-                Change source
-              </button>
+              <strong>{source.kind === "camera" ? (cameraOn ? "Camera" : "Camera (off)") : source.name}</strong>
+              <span className="track__header-actions">
+                {source.kind === "camera" && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => void (cameraOn ? turnCameraOff("user") : turnCameraOn())}
+                    disabled={cameraBusy}
+                  >
+                    {cameraOn ? "Turn camera off" : "Turn camera on"}
+                  </button>
+                )}
+                <button type="button" className="link-button" onClick={closeSource}>
+                  Change source
+                </button>
+              </span>
             </div>
+            {source.kind === "camera" && !cameraOn && (
+              <div className="camera-off" role="status">
+                <p>
+                  <strong>The camera is off.</strong>{" "}
+                  {track?.active
+                    ? "Tracking is paused until it is back. The game so far and the corners are kept; moves made meanwhile are checked when it comes back."
+                    : still
+                      ? "The still and the corners you clicked are kept."
+                      : ""}
+                </p>
+                <p className="hint">
+                  It turns off whenever you leave this tab and comes back on when you return, unless you turned it off
+                  yourself.
+                </p>
+                <button type="button" className="primary" onClick={() => void turnCameraOn()} disabled={cameraBusy}>
+                  {cameraBusy ? "Turning the camera on…" : "Turn camera on"}
+                </button>
+              </div>
+            )}
+            {cameraNote && <p className="track__notice">{cameraNote}</p>}
             {source.kind === "recording" && source.synthetic && (
               <p className="synthetic-note">
                 This recording is <strong>computer-generated</strong>, not filmed with a real board.
               </p>
             )}
             {/* Kept rendered (just invisible) behind a still, so a recording can still be read. */}
-            <div className={`video-frame${calibrating && still !== null ? " video-frame--behind" : ""}`}>
+            <div
+              className={`video-frame${calibrating && still !== null ? " video-frame--behind" : isCamera && !cameraOn ? " video-frame--off" : ""}`}
+            >
               <video ref={videoRef} muted playsInline aria-label={source.kind === "camera" ? "Camera picture" : "Recording"} />
               {tracking && track?.calibration && (
                 <svg
@@ -637,7 +842,7 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
                         type="button"
                         className="primary"
                         onClick={() => void startRecognition()}
-                        disabled={placed.length !== 4 || preview === null}
+                        disabled={placed.length !== 4 || preview === null || (isCamera && !cameraOn)}
                       >
                         {track?.active ? "Use these corners" : "Start tracking"}
                       </button>
@@ -678,9 +883,11 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
 
           {track?.active && (
             <aside className="track__panel">
-              <div className={`track-status track-status--${status}`} aria-live="polite">
-                <strong>{STATUS_LABELS[status]}</strong>
-                <span>{track.message}</span>
+              <div className={`track-status track-status--${isCamera && !cameraOn ? "paused" : status}`} aria-live="polite">
+                <strong>{isCamera && !cameraOn ? "Camera off" : STATUS_LABELS[status]}</strong>
+                <span>
+                  {isCamera && !cameraOn ? "Tracking is paused while the camera is off. Turn it on to carry on." : track.message}
+                </span>
                 {status === "out_of_sync" && resyncBase === null && (
                   <button type="button" onClick={openResync} disabled={!track.proposal}>
                     {resyncLabel}
@@ -697,11 +904,15 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
                     {isCamera ? "Pause" : "Pause analysis"}
                   </button>
                 ) : (
-                  <button type="button" onClick={() => void resume()} disabled={calibrating || finished || resyncBase !== null}>
+                  <button
+                    type="button"
+                    onClick={() => void resume()}
+                    disabled={calibrating || finished || resyncBase !== null || (isCamera && !cameraOn)}
+                  >
                     {isCamera ? "Resume" : "Continue analysis"}
                   </button>
                 )}
-                <button type="button" onClick={() => void recalibrate()} disabled={calibrating}>
+                <button type="button" onClick={() => void recalibrate()} disabled={calibrating || (isCamera && !cameraOn)}>
                   Recalibrate
                 </button>
                 <button type="button" onClick={openResync} disabled={!track.proposal || resyncBase !== null}>
