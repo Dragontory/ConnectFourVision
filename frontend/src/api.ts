@@ -1,13 +1,14 @@
 import type {
   Cell,
   CoachAnalysis,
-  GameState,
   PhotoReading,
   Player,
   Point,
   PositionCheck,
+  SessionState,
   TrackSource,
   TrackState,
+  VideoInfo,
 } from "./types";
 
 export const BACKEND_UNREACHABLE =
@@ -47,12 +48,21 @@ async function call<T>(
 }
 
 export const api = {
-  getGame: () => call<GameState>("GET", "/game"),
-  play: (column: number) => call<GameState>("POST", "/game/moves", { column }),
-  undo: () => call<GameState>("POST", "/game/undo"),
-  newGame: () => call<GameState>("POST", "/game/new"),
-  loadExample: () => call<GameState>("POST", "/game/example"),
-  loadCoachExample: () => call<GameState>("POST", "/game/coach-example"),
+  getGame: () => call<SessionState>("GET", "/game"),
+  play: (column: number) => call<SessionState>("POST", "/game/moves", { column }),
+  undo: () => call<SessionState>("POST", "/game/undo"),
+  newGame: () => call<SessionState>("POST", "/game/new"),
+  loadExample: () => call<SessionState>("POST", "/game/example"),
+  loadCoachExample: () => call<SessionState>("POST", "/game/coach-example"),
+  loadReviewExample: () => call<SessionState>("POST", "/game/review-example"),
+  /** Show another recorded position; drops any exploration. */
+  goto: (index: number) => call<SessionState>("POST", "/game/goto", { index }),
+  stopExploring: () => call<SessionState>("POST", "/game/stop-exploring"),
+  /** The recorded game as a version-1 game file (a parsed JSON object). */
+  exportGame: () => call<Record<string, unknown>>("GET", "/game/export"),
+  importGame: (record: unknown, name: string) => call<SessionState>("POST", "/game/import", { record, name }),
+  /** Replace the game with the tracked one: every segment, with move times. */
+  fromTracking: (video: VideoInfo | null) => call<SessionState>("POST", "/game/from-tracking", { video }),
   coach: (board: Cell[][], toMove: Player, timeBudgetMs: number, signal: AbortSignal) =>
     call<CoachAnalysis>(
       "POST",
@@ -67,7 +77,7 @@ export const api = {
     call<PositionCheck>("POST", "/position/check", { board }, signal),
   /** `toMove` only when the check said either player could be next. */
   startFromPosition: (board: Cell[][], toMove: Player | null, origin: "photo" | "tracked" = "photo") =>
-    call<GameState>("POST", "/game/position", { board, to_move: toMove, origin }),
+    call<SessionState>("POST", "/game/position", { board, to_move: toMove, origin }),
   samplePhoto: () => fetchBlob("/api/vision/sample-photo"),
 
   // Live tracking

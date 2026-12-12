@@ -484,3 +484,227 @@ def test_demo_video_is_a_webm(client):
     assert response.status_code == 200
     assert response.headers["content-type"] == "video/webm"
     assert response.content[:4] == b"\x1a\x45\xdf\xa3"  # the EBML header every WebM file starts with
+
+
+# ------------------------------------------------------------- replay, review, files
+
+
+def goto(client, index: int) -> dict:
+    response = client.post("/api/game/goto", json={"index": index})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def recorded_columns(state: dict) -> list[list[int]]:
+    return [[m["column"] for m in segment["moves"]] for segment in state["record"]["segments"]]
+
+
+def comparable(data: dict) -> dict:
+    return {key: value for key, value in data.items() if key != "exported_at"}
+
+
+def test_replay_steps_through_the_recorded_positions(client):
+    from connect_four_vision.examples import REVIEW_EXAMPLE_MOVES
+
+    state = client.post("/api/game/review-example").json()
+    assert state["origin"] == "review_example" and state["status"] == "won" and state["winner"] == "yellow"
+    assert len(state["timeline"]) == 17 and state["cursor"] == 16  # the start plus 16 moves; shown at the end
+    assert [e["column"] for e in state["timeline"][1:]] == list(REVIEW_EXAMPLE_MOVES)
+
+    state = goto(client, 6)  # after move 6: the position the review flags
+    assert sum(cell is not None for row in state["board"] for cell in row) == 6
+    assert len(state["moves"]) == 6 and state["current_player"] == "red" and state["status"] == "in_progress"
+    assert state["moves"][-1] == {"column": 6, "row": 5, "player": "yellow"}  # the last piece is marked
+    assert state["can_undo"] is False  # Undo only works at the end
+    assert recorded_columns(state) == [list(REVIEW_EXAMPLE_MOVES)]
+
+    assert goto(client, 0)["moves"] == []
+    response = client.post("/api/game/goto", json={"index": 17})
+    assert response.status_code == 422 and "positions 0-16" in response.json()["detail"]
+
+
+def test_the_coach_analyses_the_displayed_position(client):
+    client.post("/api/game/review-example")
+    goto_state = goto(client, 6)  # Red to move, Yellow threatens column 6
+    analysis = coach(client, goto_state["board"]).json()
+    assert analysis["to_move"] == "red" and analysis["move_number"] == 7
+    assert analysis["moves"][0]["column"] == 5 and analysis["moves"][0]["blocks_win"]
+
+
+def test_exploring_keeps_the_recording(client):
+    from connect_four_vision.examples import REVIEW_EXAMPLE_MOVES
+
+    client.post("/api/game/review-example")
+    goto(client, 6)
+    state = play(client, 5)  # the block the review suggests, instead of column 7
+    assert state["exploration"] == {
+        "from_index": 6,
+        "first_move_number": 7,
+        "moves": [{"column": 5, "row": 5, "player": "red"}],
+    }
+    assert state["board"][5][5] == "red" and state["cursor"] == 6
+    assert state["can_undo"] is True
+    state = play(client, 3, 2)
+    assert len(state["exploration"]["moves"]) == 3
+    assert recorded_columns(state) == [list(REVIEW_EXAMPLE_MOVES)]  # unchanged
+    assert len(state["review"]["mistakes"]) == 2  # still about the recorded game
+
+    state = client.post("/api/game/undo").json()
+    assert len(state["exploration"]["moves"]) == 2
+    state = client.post("/api/game/stop-exploring").json()
+    assert state["exploration"] is None and len(state["moves"]) == 6 and state["cursor"] == 6
+
+    play(client, 0)
+    state = goto(client, 10)  # moving along the recording drops the exploration
+    assert state["exploration"] is None and len(state["moves"]) == 10
+
+    state = client.post("/api/game/undo")
+    assert state.status_code == 409 and "Go to the end first" in state.json()["detail"]
+
+    state = goto(client, 16)  # Yellow has won here
+    response = client.post("/api/game/moves", json={"column": 0})
+    assert response.status_code == 409 and "The game is over" in response.json()["detail"]
+    goto(client, 15)
+    response = client.post("/api/game/moves", json={"column": 3})  # column 4 is full
+    assert response.status_code == 409 and "Column 4 is full" in response.json()["detail"]
+    assert client.get("/api/game").json()["exploration"] is None
+
+
+def test_playing_at_the_end_of_a_digital_game_extends_it(client):
+    state = play(client, 3, 3)
+    assert recorded_columns(state) == [[3, 3]] and state["cursor"] == 2 and state["exploration"] is None
+    assert state["record"]["editable"] is True and state["can_undo"] is True
+    state = client.post("/api/game/undo").json()
+    assert recorded_columns(state) == [[3]] and state["cursor"] == 1
+
+
+def test_the_review_flags_the_first_move_that_allowed_a_win(client):
+    review = client.post("/api/game/review-example").json()["review"]
+    assert review["complete"] is True and review["moves_checked"] == 16
+    first = review["mistakes"][0]
+    assert first == {
+        "number": 7,
+        "segment": 1,
+        "index_before": 6,
+        "player": "red",
+        "played": 6,  # column 7
+        "time": None,
+        "winning_replies": [5],  # Yellow could win in column 6
+        "safe_alternatives": [5],
+        "suggestion": 5,
+        "wins_available": [],
+        "threats_before": [5],
+        "punished": False,
+    }
+    assert [m["number"] for m in review["mistakes"]] == [7, 15]
+
+    # The review follows the game as it is played.
+    state = client.post("/api/game/new").json()
+    assert state["review"] == {"complete": False, "moves_checked": 0, "mistakes": []}
+    state = play(client, 1, 6, 1, 6, 1, 6)  # Yellow's move 6 ignores Red's three in column 2
+    assert [m["number"] for m in state["review"]["mistakes"]] == [6]
+
+
+def export(client) -> dict:
+    response = client.get("/api/game/export")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert "attachment" in response.headers["content-disposition"]
+    return response.json()
+
+
+def import_file(client, data, name="game.json"):
+    return client.post("/api/game/import", json={"record": data, "name": name})
+
+
+def test_export_and_import_round_trip_a_digital_game(client):
+    play(client, 3, 3, 4)
+    data = export(client)
+    assert data["version"] == 1 and [m["column"] for m in data["segments"][0]["moves"]] == [4, 4, 5]
+    client.post("/api/game/new")
+    state = import_file(client, data).json()
+    assert recorded_columns(state) == [[3, 3, 4]]
+    assert state["record"]["imported_from"] == "game.json" and state["record"]["editable"] is True
+    assert state["current_player"] == "yellow" and state["cursor"] == 3
+    assert comparable(export(client)) == comparable(data)
+    play(client, 2)  # an imported digital game can be continued
+    assert len(export(client)["segments"][0]["moves"]) == 4
+
+
+def test_export_and_import_round_trip_a_photo_start(client):
+    start = [[None] * 7] * 4 + [
+        [None, None, None, "red", None, None, None],
+        [None, None, "yellow", "red", "yellow", None, None],
+    ]
+    client.post("/api/game/position", json={"board": start, "to_move": "yellow"})
+    play(client, 1, 3)
+    data = export(client)
+    assert data["origin"] == "photo"
+    assert data["segments"][0]["start"]["to_move"] == "yellow"
+    assert data["segments"][0]["start"]["board"][-2:] == ["...R...", "..YRY.."]
+    before = client.get("/api/game").json()
+    client.post("/api/game/new")
+    after = import_file(client, data).json()
+    for key in ("board", "moves", "start_board", "first_move_number", "current_player", "origin"):
+        assert after[key] == before[key], key
+    assert comparable(export(client)) == comparable(data)
+
+
+def test_explored_moves_are_not_exported(client):
+    client.post("/api/game/review-example")
+    goto(client, 6)
+    play(client, 5)
+    data = export(client)
+    assert len(data["segments"][0]["moves"]) == 16
+    assert data["result"] == {"status": "won", "winner": "yellow"}
+
+
+def test_bad_game_files_are_refused_with_a_reason(client):
+    play(client, 3)
+    response = import_file(client, {"format": "connect-four-vision-game", "version": 3, "segments": []})
+    assert response.status_code == 422 and "version 3" in response.json()["detail"]
+    data = export(client)
+    data["segments"][0]["moves"][0]["column"] = 9
+    response = import_file(client, data)
+    assert response.status_code == 422 and "not 9" in response.json()["detail"]
+    assert recorded_columns(client.get("/api/game").json()) == [[3]]  # the game is unchanged
+
+
+def track(client, sequence=TRACK_SEQUENCE):
+    start_tracking(client)
+    state = {}
+    for frame in sequence.frames():
+        state = client.post("/api/track/frame", json={"image": jpeg_url(frame.image), "time": frame.time}).json()
+    return state
+
+
+def test_a_tracked_game_is_replayed_with_its_times(client):
+    response = client.post("/api/game/from-tracking", json={})
+    assert response.status_code == 409 and "Nothing has been tracked" in response.json()["detail"]
+
+    tracked = track(client)
+    video = {"name": "game.webm", "synthetic": True}
+    state = client.post("/api/game/from-tracking", json={"video": video}).json()
+    assert state["origin"] == "tracked"
+    assert state["record"]["editable"] is False and state["record"]["timed"] is True
+    assert state["record"]["video"] == video
+    assert recorded_columns(state) == [[3, 3, 4]]
+    times = [m["time"] for m in tracked["segments"][0]["moves"]]
+    assert [e["time"] for e in state["timeline"][1:]] == times
+    assert state["timeline"][0]["time"] == tracked["segments"][0]["start_time"]
+
+    # Moves explore instead of changing the recording; Undo cannot change it either.
+    state = play(client, 2)
+    assert state["exploration"]["moves"][0]["column"] == 2 and recorded_columns(state) == [[3, 3, 4]]
+    client.post("/api/game/stop-exploring")
+    response = client.post("/api/game/undo")
+    assert response.status_code == 409 and "Undo would change the recording" in response.json()["detail"]
+
+    # The file keeps the times and the video's name.
+    data = export(client)
+    assert [m["time"] for m in data["segments"][0]["moves"]] == [round(t, 3) for t in times]
+    assert data["video"] == video
+    client.post("/api/game/new")
+    state = import_file(client, data).json()
+    assert state["record"]["timed"] is True and state["record"]["editable"] is False
+    assert comparable(export(client)) == comparable(data)

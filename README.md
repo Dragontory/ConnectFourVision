@@ -2,8 +2,8 @@
 
 Point a webcam at a physical Connect Four board, and the app reconstructs the game, lets you replay it, and offers an optional Coach that ranks the best next moves.
 
-> **Status: Iteration 4 of 6 — digital board, Coach mode, photo import and live tracking.**
-> The replay timeline is not built yet. See [Roadmap](#roadmap).
+> **Status: Iteration 5 of 6 — digital board, Coach mode, photo import, live tracking, replay and review.**
+> Screenshots, CI and the final release checks come next. See [Roadmap](#roadmap).
 >
 > Photo reading and tracking have been tested only on **synthetic (computer-generated) images and recordings**, including a fake webcam fed with them. They have not been tested with a real board or a real webcam. See [Testing with your own photo](#testing-with-your-own-photo) and [Testing with a real camera](#testing-with-a-real-camera).
 
@@ -17,9 +17,12 @@ Runs locally on a regular Windows laptop CPU. No accounts, API keys, paid servic
 - Wins are detected horizontally, vertically and on both diagonals. The winning line is ringed and the other pieces fade.
 - A full board with no four in a row is a draw.
 - **Undo** takes back the last move, including a winning one. **New game** clears the board. **Load example** loads a short legal opening.
+- **Replay**: step through any game with ◀ ▶, the slider, the arrow keys or the move list. The board, the move list and (for a tracked game) the video stay in step, and the coach analyses whichever position is on show. Clicking a column in an earlier position **explores** a different move without changing the game.
+- **Review**: flags the first move that let the opponent win immediately although a safe move existed, with the move played, the winning reply and a safe alternative. **Review example** loads a sample game.
+- **Game files**: **Export game** saves the game as a JSON file (start position, moves and their times); **Import game…** loads one back, checking every move.
 - **Coach** (optional): ranks every legal column for the player to move, marks the top pick on the board and explains each choice with facts the search can prove. You still choose the move. **Coach example** loads a position where Red must block, so you can check the coach in seconds.
 - **Import photo**: upload a photo of a board (or use the built-in synthetic sample), click the four corner holes, and see the straightened board with every sampled spot marked. Correct any hole, let the app check the position against the rules, then accept it and play on or ask the coach.
-- **Track live**: watch a real game through the webcam, or analyse an uploaded recording (a generated demo recording is built in). The camera picture sits beside the tracked board. A move is recorded only once several frames agree on exactly one legal drop by the player to move. Hands, flicker and repeated frames are ignored. Missed moves pause recording and offer a resync instead of a guess. Every move gets a timestamp.
+- **Track live**: watch a real game through the webcam, or analyse an uploaded recording (a generated demo recording is built in). The camera picture sits beside the tracked board. A move is recorded only once several frames agree on exactly one legal drop by the player to move. Hands, flicker and repeated frames are ignored. Missed moves pause recording and offer a resync instead of a guess. Every move gets a timestamp, and **Replay in Play tab** replays the game next to its video.
 
 ## Requirements
 
@@ -75,7 +78,8 @@ Open **http://localhost:5173**. Stop either server with `Ctrl+C`.
 1. Red moves first in a new game. Click anywhere in a column, or press its number key (1–7). The piece falls to the lowest empty hole.
 2. The panel says whose turn it is and which move comes next (for example, "Red to move" and "Move 9"), and lists every move.
 3. Connecting four rings the winning pieces and ends the game. Further clicks do nothing until you press **Undo** or **New game**.
-4. **Load example** plays columns 4, 4, 4, 4, 3, 2, 5, 6. Red is then to move, with three in a row along the bottom, blocked at both ends by Yellow.
+4. To look back, use the replay bar under the board, the arrow keys or the move list; see [Replay and review](#replay-and-review).
+5. **Load example** plays columns 4, 4, 4, 4, 3, 2, 5, 6. Red is then to move, with three in a row along the bottom, blocked at both ends by Yellow.
 
 The game lives in the backend's memory. Refreshing the page keeps it; restarting the backend starts a new game.
 
@@ -267,8 +271,9 @@ If the board goes back to matching the game (for example, a wrongly dropped piec
 - **Pause / Resume** (camera): frames are ignored while paused. Moves made meanwhile show up as missed moves when you resume. Switching to another tab pauses the camera as well, and coming back resumes it.
 - **Pause analysis / Continue analysis** (recording): a recording is analysed at 5 frames per second of video, as fast as the computer allows. It is read from start to end. Analysis pauses by itself when the board has been out of sync for 2 seconds, so you can resync at that point.
 - **Recalibrate**: click the corners again; the game so far is kept.
-- **Open in Play tab**: copies the tracked position to the Play tab and turns the coach on.
+- **Replay in Play tab**: copies the tracked game, every segment with its move times, to the Play tab, with its video, and turns the coach on. See [Replay and review](#replay-and-review). You can come back and keep tracking; press it again for the latest moves.
 - **Change source**: stops the camera or closes the recording.
+- **Keep the camera video for the replay** (on the first screen, on by default): records the camera in the browser while tracking, so the replay can show it. It stays in the browser tab's memory, about 7.5 MB a minute, and is never uploaded. Use **Save video** in the Play tab to keep it.
 
 ### Camera permissions
 
@@ -312,6 +317,98 @@ If the board goes back to matching the game (for example, a wrongly dropped piec
 - **The camera must not move.** There is no automatic re-alignment; recalibrate instead. A long **View blocked** suggests it after 3 seconds.
 - **Speed.** Reading a 960 × 540 frame took about 8 ms in the backend on a laptop CPU, plus the time to send it from the browser. A camera is sampled at up to 5 frames per second.
 - **One tracking session** per backend. Starting again replaces it.
+
+## Replay and review
+
+Every game in the Play tab can be replayed: games played on the digital board, photo starts, the examples, tracked games and games loaded from a file.
+
+### Step through a game
+
+- Use the replay bar under the board: **⏮** first, **◀** previous, **▶** next, **⏭** last, or drag the slider. On the keyboard, **←** and **→** step, and **Home** and **End** jump.
+- Click any move in the move list to jump to the position after it. The first row is the start position.
+- The board, the highlighted row of the move list and the replay bar ("Move 7: Red → column 7", "position 8 of 17") always show the same position. For a tracked game the bar also shows the move's time.
+- **The coach analyses the position on show.** Turn it on and step through the game: it ranks the moves for that position ("Best for Red on move 7: column 6").
+- Stepping back changes nothing. At the last position of a game played on the digital board, play carries on as before.
+
+### Explore without changing the game
+
+Click a column while an earlier position is on show, or any position of a tracked game. The move is played in an **exploration**, a side line that is not part of the game:
+
+- a purple banner says "Exploring from move 6: 1 move tried. The recorded game is unchanged.";
+- the tried moves are listed under the position they start from, and the coach follows them;
+- **Undo** takes back tried moves;
+- **Back to the recording**, a replay button or a click in the move list drops them.
+
+Which games grow when you play: a game played on the digital board (new games, the examples, photo starts and files of those) grows when you play at its last position, and **Undo** shortens it. A **tracked** game records what happened at a real board, so it never changes: moves explore, and **Undo** only takes back explored moves.
+
+### Video in step with the moves
+
+After **Track live → Replay in Play tab**, the video appears above the board:
+
+- for an uploaded recording or the demo recording, the video itself;
+- for a camera, the camera video kept while tracking (see [Controls](#controls)). **Save video** downloads it as a WebM file.
+
+Stepping through the moves moves the video to the moment each piece was first seen. Playing or scrubbing the video moves the board to the position on screen. Exploring pauses the video. A game file keeps the move times and the video's name, but not the video. After importing one, press **Open video…** to watch the game again, or **Load the demo recording** for the demo.
+
+### Post-game review
+
+The **Review** section under the move list checks every move of the game:
+
+- It flags **the first move that let the opponent win immediately while a safe move existed**. A safe move is one after which the opponent cannot win with their next piece. A move that wins at once counts as safe.
+- For that move it shows the column played and why it was a mistake: it did not block an existing threat, or it opened the hole above it. It also shows the opponent's winning reply, and whether the opponent took it or missed it.
+- It suggests a **safe alternative**: a winning move if there was one, otherwise the safe column nearest the centre. It says whether that move blocks the threat, and lists the other safe columns.
+- **Show the position before move N** jumps there, so the coach can analyse it.
+- Later moves with the same mistake are listed below, and every flagged move is marked **allowed a win** in the move list.
+
+Its limits: only one move ahead is checked, so mistakes that lose more slowly are not flagged. When every move would have lost at once, as against two threats, nothing is flagged, because the real mistake came earlier. Each segment of a tracked game is reviewed on its own, because the moves between segments are unknown.
+
+**Review example** loads a sample game: columns 3 4 4 5 4 7 7 4 6 6 4 4 3 5 2 5, which Yellow wins on move 16. The review flags **move 7** first. Yellow threatened column 6 along the bottom, but Red played column 7. Yellow could have won in column 6 but missed it, and column 6 was Red's only safe move. It also lists move 15, where Red played column 2 and Yellow won in column 5.
+
+### Game files (JSON)
+
+**Export game** downloads the game as `connect-four-<origin>-<date>-<time>.json`. **Import game…** loads such a file and replaces the current game. Every move is replayed against the rules first, so a damaged file is refused with the reason, and the current game is kept.
+
+A file holds the game as recorded: each segment's start position, the moves and their times, where the game came from and the name of its video. It does not hold explored moves, the video itself or the coach settings. Version 1 looks like this:
+
+```json
+{
+  "format": "connect-four-vision-game",
+  "version": 1,
+  "exported_at": "2026-12-11T09:30:00Z",
+  "origin": "tracked",
+  "video": {"name": "demo recording", "synthetic": true},
+  "segments": [
+    {
+      "reason": "start",
+      "start_time": 0.4,
+      "note": "Started from an empty board.",
+      "start": {
+        "board": [".......", ".......", ".......", ".......", ".......", "......."],
+        "to_move": "red"
+      },
+      "moves": [
+        {"column": 4, "player": "red", "time": 1.6},
+        {"column": 7, "player": "yellow", "time": 3.4}
+      ]
+    }
+  ],
+  "result": {"status": "in_progress", "winner": null}
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format`, `version` | Always `"connect-four-vision-game"` and `1`. A file with a higher version is refused with "It was probably saved by a newer version of the app." |
+| `origin` | `new`, `example`, `coach_example`, `review_example`, `photo` or `tracked`. Tracked games stay read-only after import; the others can be continued. |
+| `video` | The name of the video the times refer to, and whether it is computer-generated; `null` without one. |
+| `segments` | One for a digital game. A tracked game starts a new one at each resync (`"reason": "resync"`), because the order of the missed moves is unknown. |
+| `start.board` | Six strings, top row first: `R` red, `Y` yellow, `.` empty. A photo start has pieces here. |
+| `start.to_move` | Who moves first in the segment: needed when both colours have the same number of pieces, `null` for a finished position. |
+| `moves[].column` | **1–7**, as in the app. |
+| `moves[].time` | Seconds into the video, or since tracking started; `null` for moves played on the digital board. Times may not go backwards. |
+| `player`, `result`, `exported_at` | For people reading the file. On import, `player` and `result` must match the replayed moves; `exported_at` is ignored. |
+
+Only `format`, `version`, `segments`, each segment's `start.board` and `moves` list (which may be empty), and each move's `column` are required, so a hand-written file can be short.
 
 ## Synthetic fixtures
 
@@ -372,7 +469,7 @@ No real webcam and board were available while building tracking. To try yours:
 npm --prefix frontend run build
 ```
 
-The pytest suite covers the rules engine, the coach, photo reading, live tracking and the API. It takes about a minute, mostly to make the demo recording once.
+The pytest suite covers the rules engine, the coach, photo reading, live tracking, game records and files, the review and the API. It takes about a minute, mostly to make the demo recording once.
 
 **Engine**
 
@@ -425,8 +522,31 @@ The pytest suite covers the rules engine, the coach, photo reading, live trackin
 - a resting hand; a camera gap that is resynced, not guessed
 - the Y4M fake-camera writer and the command line
 
+**Game records and files**
+
+- the replay timeline across segments, and each position coming from its own segment
+- digital games growing and shrinking, never past a photo start; tracked games read-only
+- tracker segments becoming a record with their times
+- the file format, readable by people: columns 1–7, boards as text
+- exact round trips through JSON text: a new game, an example, a finished game, a photo start with Yellow to move, a photo of a finished game, a tracked game with two segments, times and a video
+- short hand-written files loading
+- bad files refused with a reason: another format, a newer version, an unknown origin, bad boards, impossible starts, a turn the counts rule out, bad columns, the wrong player, times going backwards, a wrong result, illegal moves and moves after the end
+
+**Review**
+
+- the sample game: move 7 first (an ignored threat, missed by Yellow), then move 15
+- nothing flagged in clean games, or when every move loses at once
+- a missed win suggested before a block, even when the block is nearer the centre
+- a move that opens the hole under the opponent's winning spot
+- segments reviewed separately, with their own move numbers and times
+
 **API**
 
+- replay: stepping to any position, out-of-range positions refused, the coach analysing the position on show
+- exploring: the record and the review unchanged, Undo of tried moves, back to the recording, a move along the recording dropping the exploration, game-over and full-column refusals
+- Undo only at the end of a digital game; tracked games read-only
+- the review following the game as it is played
+- export and import round trips: a digital game, a photo start, a tracked game with times and video name; explored moves not exported; bad files refused and the game kept
 - tracking through the API: start, frames, repeated frames, frame size checks, pause, resume, recalibrate, resync, the demo video
 - the full photo flow: read the sample photo, correct the glare hole, check, accept, ask the coach
 - position checks and starting from a position, including Yellow to move, a finished position, and refusals
@@ -448,10 +568,13 @@ backend/
     vision.py       Photo reading: corner checks, perspective rectification, cell sampling and classification.
     tracker.py      Turns per-frame hole labels into moves: stability, one legal drop, segments, resync.
     tracking.py     A tracking session: fixed calibration + reading each frame + the tracker.
+    record.py       Game records (segments of timed moves), the replay timeline and the JSON file format.
+    review.py       Post-game review: moves that allowed an immediate win while a safe move existed.
     synthetic.py    Draws SYNTHETIC photos and recordings (hands, falling pieces, flicker) for tests and demos.
     examples.py     Built-in demo move sequences.
-    api.py          FastAPI app holding one in-memory game; a thin layer over the engine, coach and vision.
-  tests/            pytest suite for the engine, the coach, photo reading and the API
+    api.py          FastAPI app holding one game record with a replay cursor and an exploration;
+                    a thin layer over the engine, coach, vision, tracking and review.
+  tests/            pytest suite for the engine, the coach, photo reading, tracking, records, the review and the API
   requirements.txt  Pinned Python dependencies
   pyproject.toml    pytest settings
 frontend/
@@ -461,33 +584,46 @@ frontend/
     photo.ts        Opens a photo in the browser: upright, scaled down, re-encoded as JPEG
     frames.ts       Captures video frames, seeks recordings, formats times
     useCoach.ts     Requests analyses; aborts and ignores stale ones
-    components/     Board, GameStatus, MoveList, CoachPanel,
+    components/     Board, GameStatus, MoveList, CoachPanel, ReplayBar, ReplayVideo, ReviewPanel,
                     PhotoImport, CornerPicker, RectifiedView, BoardEditor, PositionReview,
-                    TrackView, TrackMoveList
+                    TrackView
   vite.config.ts    Dev server; forwards /api/* to the backend on 127.0.0.1:8000
 ```
 
-The engine knows nothing about HTTP or React. The coach, the photo import and the tracker reuse it for legal moves, gravity, turns and outcomes. The vision module only labels holes; the engine decides whether a position is legal, and the tracker decides whether a change is a move.
+The engine knows nothing about HTTP or React. The coach, the photo import, the tracker, the records and the review reuse it for legal moves, gravity, turns and outcomes. The vision module only labels holes; the engine decides whether a position is legal, and the tracker decides whether a change is a move.
 
 ### Conventions
 
-- **Columns** are 0–6 in the engine and the API and are shown as 1–7 in the UI. Error messages meant for people already use 1–7, for example "Column 1 is full."
+- **Columns** are 0–6 in the engine and the API and are shown as 1–7 in the UI and in game files. Error messages meant for people already use 1–7, for example "Column 1 is full."
 - **Rows** are numbered top-down in the code and the API: row 0 is the top row and row 5 the bottom, the same way a photo of the board is read. The UI counts rows from the bottom ("Column 2, row 1" is the bottom hole of column 2).
 - **Red** moves first in a new game. A position from a photo may have been reached with either player starting.
 - **Photo coordinates** are pixels from the top-left corner of the (upright, scaled-down) photo.
 
 ## API
 
-Every `/api/game...` endpoint returns the full game state: board, moves, current player, status, winner, winning cells and legal columns. It also returns `origin` (`new`, `example`, `coach_example`, `photo` or `tracked`), `start_board` (the board before the first listed move) and `first_move_number`.
+Every `/api/game...` endpoint (except export) returns the full state. The game fields describe the **position on show**: board, moves, current player, status, winner, winning cells and legal columns, plus `origin` (`new`, `example`, `coach_example`, `review_example`, `photo` or `tracked`), `start_board` (the board before the first listed move) and `first_move_number`. Then come:
+
+- `record`: the whole game, with segments, timed moves, whether it is editable, and the video name;
+- `timeline`: every position in order;
+- `cursor`: the timeline index on show;
+- `exploration`: the tried moves, or `null`;
+- `can_undo`;
+- `review`: the flagged moves.
 
 | Method | Path | Body | Effect |
 | --- | --- | --- | --- |
 | GET | `/api/game` | | Current state |
-| POST | `/api/game/moves` | `{"column": 0-6}` | Drop the current player's piece |
-| POST | `/api/game/undo` | | Take back the last move |
+| POST | `/api/game/moves` | `{"column": 0-6}` | Drop the current player's piece: extends a digital game at its end, otherwise explores |
+| POST | `/api/game/undo` | | Take back a tried move, or the last move of a digital game |
+| POST | `/api/game/goto` | `{"index": 7}` | Show another position of the game (drops any exploration) |
+| POST | `/api/game/stop-exploring` | | Back to the recorded position |
 | POST | `/api/game/new` | | Empty board |
 | POST | `/api/game/example` | | Load the example opening |
 | POST | `/api/game/coach-example` | | Load the coach example (Red must block) |
+| POST | `/api/game/review-example` | | Load the review sample game |
+| POST | `/api/game/from-tracking` | `{"video": {"name": "game.webm", "synthetic": false}}` | Replace the game with the tracked one (all segments and times) |
+| GET | `/api/game/export` | | The game as a version-1 game file (JSON download) |
+| POST | `/api/game/import` | `{"record": {...game file...}, "name": "game.json"}` | Load a game file, checking every move |
 | POST | `/api/game/position` | `{"board": [[...]], "to_move": null, "origin": "photo"}` | Start a game from a position (origin `photo` or `tracked`) |
 | POST | `/api/coach` | `{"board": [[...]], "to_move": null, "time_budget_ms": 1000}` | Rank every legal column of the given board; does not change the game |
 | POST | `/api/position/check` | `{"board": [[...]], "to_move": null}` | List rule problems, whose turn it is and the status; changes nothing |
@@ -504,7 +640,7 @@ Every `/api/game...` endpoint returns the full game state: board, moves, current
 
 Boards are rows top-down, with `null` for empty and `"red"`/`"yellow"` for pieces. `to_move` is optional. It matters only when both colours have the same number of pieces; otherwise the counts decide, and a conflicting `to_move` is reported as a problem. `corners` are the centres of the top-left, top-right, bottom-right and bottom-left holes, in photo pixels.
 
-Every `/api/track...` endpoint returns the tracking state: status, message, the current segment's game, all segments with timestamped moves, the latest frame's labels, the latest steady reading (for a resync) and the calibration with every sample point. The coach, position-check and photo-reading endpoints are stateless. A move the rules forbid, such as a full column, a finished game or nothing to undo, returns **409** with a readable `detail`. So does asking the coach about a finished game. A malformed request returns **422**, as do an impossible board (floating piece, wrong piece counts), an unreadable image, bad corners and a frame of the wrong size. Tracking calls before **start** return **409**, as does a resync to the position already recorded. Requests over 32 MB return **413**. Interactive docs are at http://127.0.0.1:8000/docs while the backend runs.
+Every `/api/track...` endpoint returns the tracking state: status, message, the current segment's game, all segments with timestamped moves, the latest frame's labels, the latest steady reading (for a resync) and the calibration with every sample point. The coach, position-check and photo-reading endpoints are stateless. A move the rules forbid, such as a full column, a finished game or nothing to undo, returns **409** with a readable `detail`. So does asking the coach about a finished game. A malformed request returns **422**, as do an impossible board (floating piece, wrong piece counts), an unreadable image, bad corners and a frame of the wrong size. Tracking calls before **start** return **409**, as does a resync to the position already recorded. Undo away from the end of a game, Undo of a tracked game and replaying a game before anything was tracked return **409**; a position that does not exist and a bad game file return **422**. Requests over 32 MB return **413**. Interactive docs are at http://127.0.0.1:8000/docs while the backend runs.
 
 ## Troubleshooting
 
@@ -527,6 +663,10 @@ Every `/api/track...` endpoint returns the tracking state: status, message, the 
 | Stays on **View blocked** with nothing in front of the board | The camera or the board moved, or the light changed a lot. Press **Recalibrate**. |
 | "This browser can't play that video" | Use MP4 (H.264) or WebM. Some phone videos (HEVC/H.265 `.mov`) do not play in Edge or Chrome without extra codecs. |
 | The backend prints `OpenCV: FFMPEG: tag 0x30385056/'VP80' is not supported…` | Harmless. OpenCV says this while it writes the demo recording in VP8, which browsers play. |
+| **Undo** is greyed out | You are looking at an earlier position (press **⏭** first), or the game was tracked, which Undo never changes. |
+| "This file uses version 2 of the game format…" | The file was saved by a newer version of the app. Update the app. |
+| "Move 9 (segment 1) cannot be played: …" when importing | The file was edited or damaged. The message names the first move that breaks the rules. |
+| The video does not match the moves | The times belong to the video named in the replay. Open that video with **Change video…**. |
 
 ## Roadmap
 
@@ -536,5 +676,5 @@ Each iteration is a usable app on its own.
 2. **Coach mode** ✅: rank every legal column for the side to move with an alpha-beta search, and explain only what the search can prove.
 3. **Read a photographed board** ✅: click the four corner holes, rectify the image, classify each hole, correct it, validate it and accept the position. Tested on synthetic photos only.
 4. **Track a live game or recorded video** ✅: fixed calibration, a move only after stable observations of one legal drop, resync segments, a generated demo recording. Tested on synthetic recordings and a fake webcam only.
-5. **Replay and review**: timeline, coach on historical positions, a missed-block insight, JSON import and export.
+5. **Replay and review** ✅: step through any game with the board, move list and video in step; the coach on any position; explorations that keep the game; a review flagging the first move that allowed an immediate win; versioned JSON export and import.
 6. **GitHub-ready release**: screenshots, guides and CI.

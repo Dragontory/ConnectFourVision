@@ -46,7 +46,7 @@ export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 
 /** 75.25 -> "1:15.3" */
 export function formatTime(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  const rest = (seconds - minutes * 60).toFixed(1).padStart(4, "0");
-  return `${minutes}:${rest}`;
+  const tenths = Math.round(seconds * 10); // round once, so 59.97 gives "1:00.0", not "0:60.0"
+  const minutes = Math.floor(tenths / 600);
+  return `${minutes}:${((tenths - minutes * 600) / 10).toFixed(1).padStart(4, "0")}`;
 }

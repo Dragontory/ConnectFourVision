@@ -117,7 +117,7 @@ function CoachResult({ analysis }: { analysis: CoachAnalysis }) {
     <div aria-live="polite">
       <p className="coach__summary">
         <strong>
-          Best for {player}: column {columnLabel(analysis.moves[0].column)}
+          Best for {player} on move {analysis.move_number}: column {columnLabel(analysis.moves[0].column)}
         </strong>
         <span>{searchSummary(analysis)}</span>
       </p>

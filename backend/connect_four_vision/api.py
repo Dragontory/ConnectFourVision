@@ -2,10 +2,12 @@
 
 A thin layer over :mod:`connect_four_vision.engine`,
 :mod:`connect_four_vision.coach` and :mod:`connect_four_vision.vision`. It keeps
-one game in memory, turns engine errors into HTTP errors, and returns the full
-game state after every request so the UI never has to reproduce the rules. The
-coach, photo-reading and position-check endpoints are stateless. Live tracking
-(:mod:`connect_four_vision.tracking`) keeps one tracking session in memory.
+one game record in memory (:mod:`connect_four_vision.record`) with a replay
+cursor and an optional exploration, turns engine errors into HTTP errors, and
+returns the full state after every request so the UI never has to reproduce
+the rules. The coach, photo-reading and position-check endpoints are
+stateless. Live tracking (:mod:`connect_four_vision.tracking`) keeps one
+tracking session in memory.
 
 Run from the repository root (see README.md)::
 
@@ -17,13 +19,16 @@ from __future__ import annotations
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, coach, synthetic, vision
+from . import __version__, coach, record, synthetic, vision
 from .coach_service import CoachService
+from .record import GameRecord, Origin, RecordError, RecordSegment, VideoInfo
+from .review import Review, review
 from .tracker import AlreadyInSyncError, Segment, TrackStatus
 from .tracking import NotTrackingError, Source, TrackingSession, observed_labels
 from .engine import (
@@ -37,11 +42,10 @@ from .engine import (
     Status,
     check_position,
 )
-from .examples import COACH_EXAMPLE_MOVES, EXAMPLE_MOVES
+from .examples import COACH_EXAMPLE_MOVES, EXAMPLE_MOVES, REVIEW_EXAMPLE_MOVES
 
 MAX_BODY_BYTES = 32 * 1024 * 1024  # photos arrive as base64 JSON; the UI sends about 1 MB
 
-Origin = Literal["new", "example", "coach_example", "photo", "tracked"]
 BoardIn = list[list[Player | None]]
 
 
@@ -71,7 +75,9 @@ class GameState(BaseModel):
         description="(row, column) of every cell in the winning line(s)."
     )
     legal_columns: list[int] = Field(description="0-based columns that can be played now.")
-    origin: Origin = Field(description="How this game started. 'photo' means from an imported position.")
+    origin: Origin = Field(
+        description="How this game started. 'photo' means from an imported position; 'tracked' from live tracking."
+    )
     start_board: list[list[Player | None]] = Field(
         description="The board before the first move in `moves`. Pieces already on it were "
         "there at the start; the order they were played in is unknown."
@@ -190,13 +196,15 @@ class TrackedMoveOut(BaseModel):
     column: int = Field(description="0-based column index (0-6).")
     row: int
     player: Player
-    time: float = Field(description="When the new piece was first seen, in frame-time seconds.")
+    time: float | None = Field(
+        description="When the new piece was first seen, in frame-time seconds; null if not timed."
+    )
 
 
 class SegmentOut(BaseModel):
-    index: int
+    index: int = Field(description="1, 2, ...")
     reason: Literal["start", "resync"]
-    start_time: float
+    start_time: float | None
     note: str
     start_board: list[list[Player | None]]
     start_to_move: Player | None
@@ -253,6 +261,28 @@ def segment_out(segment: Segment) -> SegmentOut:
             TrackedMoveOut(number=first + i, column=m.column, row=m.row, player=m.player, time=t)
             for i, (m, t) in enumerate(zip(segment.game.moves, segment.times))
         ],
+    )
+
+
+def record_segment_out(segment: RecordSegment, index: int) -> SegmentOut:
+    game = ConnectFour(segment.start)
+    first = segment.start.pieces + 1
+    moves = []
+    for k, recorded in enumerate(segment.moves):
+        move = game.play(recorded.column)
+        moves.append(
+            TrackedMoveOut(number=first + k, column=move.column, row=move.row, player=move.player, time=recorded.time)
+        )
+    start = segment.start
+    return SegmentOut(
+        index=index,
+        reason=segment.reason,
+        start_time=segment.start_time,
+        note=segment.note,
+        start_board=[list(row) for row in start.board],
+        start_to_move=start.to_move if start.status is Status.IN_PROGRESS else None,
+        first_move_number=first,
+        moves=moves,
     )
 
 
@@ -382,33 +412,283 @@ def coach_response(analysis: coach.Analysis, time_budget_ms: int) -> CoachRespon
     )
 
 
+class VideoOut(BaseModel):
+    name: str
+    synthetic: bool
+
+
+class RecordOut(BaseModel):
+    origin: Origin
+    editable: bool = Field(
+        description="True for games played on the digital board: a move at the end extends the game "
+        "and Undo shortens it. False for tracked games: moves explore instead, keeping the recording."
+    )
+    timed: bool = Field(description="True when moves have times (seconds into the video).")
+    video: VideoOut | None = Field(description="The video the times refer to (its name only).")
+    imported_from: str | None = Field(description="The file name, for a game loaded from a file.")
+    segments: list[SegmentOut]
+
+
+class TimelineEntryOut(BaseModel):
+    index: int
+    segment: int = Field(description="Segment number (1, 2, ...).")
+    number: int | None = Field(description="Number of the move just played; null at a segment's start.")
+    column: int | None
+    player: Player | None
+    time: float | None = Field(description="When this position appeared, in seconds, if known.")
+
+
+class ExplorationOut(BaseModel):
+    from_index: int = Field(description="The timeline position the exploration branches from.")
+    first_move_number: int
+    moves: list[MoveOut] = Field(description="Moves tried since the branch point.")
+
+
+class MistakeOut(BaseModel):
+    number: int = Field(description="The flagged move's number.")
+    segment: int = Field(description="Segment number (1, 2, ...).")
+    index_before: int = Field(description="Timeline index of the position the move was played from.")
+    player: Player
+    played: int = Field(description="0-based column that was played.")
+    time: float | None
+    winning_replies: list[int] = Field(description="0-based columns where the opponent then wins at once.")
+    safe_alternatives: list[int] = Field(description="0-based columns that were safe, best first.")
+    suggestion: int = Field(description="The safe alternative to show: a winning move if any, else nearest the centre.")
+    wins_available: list[int] = Field(description="0-based columns where the player could have won at once.")
+    threats_before: list[int] = Field(description="0-based columns the opponent already threatened.")
+    punished: bool = Field(description="True when the opponent won with the very next move.")
+
+
+class ReviewOut(BaseModel):
+    complete: bool = Field(description="True once the game is over.")
+    moves_checked: int
+    mistakes: list[MistakeOut] = Field(
+        description="Moves that allowed an immediate opponent win when a safe alternative existed, in order. "
+        "The first is the one to look at."
+    )
+
+
+class SessionState(GameState):
+    """The displayed position (the GameState fields) plus the record it belongs to."""
+
+    record: RecordOut
+    timeline: list[TimelineEntryOut] = Field(description="Every position of the record, in order.")
+    cursor: int = Field(description="Timeline index of the displayed position (or of the exploration's start).")
+    exploration: ExplorationOut | None = Field(description="Moves tried from the cursor; null when not exploring.")
+    can_undo: bool
+    review: ReviewOut
+
+
+def timeline_out(game_record: GameRecord) -> list[TimelineEntryOut]:
+    entries: list[TimelineEntryOut] = []
+    for s, segment in enumerate(game_record.segments):
+        entries.append(TimelineEntryOut(index=len(entries), segment=s + 1, number=None, column=None, player=None, time=segment.start_time))
+        game = ConnectFour(segment.start)
+        for k, recorded in enumerate(segment.moves):
+            move = game.play(recorded.column)
+            entries.append(
+                TimelineEntryOut(
+                    index=len(entries),
+                    segment=s + 1,
+                    number=segment.start.pieces + k + 1,
+                    column=move.column,
+                    player=move.player,
+                    time=recorded.time,
+                )
+            )
+    return entries
+
+
+def review_out(result: Review) -> ReviewOut:
+    return ReviewOut(
+        complete=result.complete,
+        moves_checked=result.moves_checked,
+        mistakes=[
+            MistakeOut(
+                number=m.number,
+                segment=m.segment + 1,
+                index_before=m.index_before,
+                player=m.player,
+                played=m.played,
+                time=m.time,
+                winning_replies=list(m.winning_replies),
+                safe_alternatives=list(m.safe_alternatives),
+                suggestion=m.suggestion,
+                wins_available=list(m.wins_available),
+                threats_before=list(m.threats_before),
+                punished=m.punished,
+            )
+            for m in result.mistakes
+        ],
+    )
+
+
+class NotAtEndError(ConnectFourError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Undo takes back the last move of the game. Go to the end first, or use Previous to step back."
+        )
+
+
+class RecordingIsReadOnlyError(ConnectFourError):
+    def __init__(self) -> None:
+        super().__init__(
+            "This game was tracked, so Undo would change the recording. Use Previous to step back, "
+            "or click a column to explore a different move."
+        )
+
+
+class PositionOverError(ConnectFourError):
+    def __init__(self) -> None:
+        super().__init__("The game is over in this position. Step back to try a different move.")
+
+
 class GameSession:
-    """The single in-memory game. Endpoints run in a thread pool, hence the lock."""
+    """The single in-memory game record, with a replay cursor and an optional exploration.
+
+    * The **record** is the game as played (or tracked). The **cursor** is the
+      timeline position on show; the coach analyses that position.
+    * Playing a column at the end of a game played on the digital board extends
+      it, as before. Anywhere else (an earlier position, or a tracked game)
+      the move starts an **exploration**: a variation from the displayed
+      position that never changes the record. Undo takes back explored moves;
+      moving the cursor or "back to the recording" drops the exploration.
+
+    Endpoints run in a thread pool, hence the lock.
+    """
 
     def __init__(self) -> None:
-        self._game = ConnectFour()
-        self._origin: Origin = "new"
         self._lock = threading.Lock()
+        self._load(GameRecord.from_game(ConnectFour(), "new"))
 
-    def read(self) -> GameState:
+    def _load(self, game_record: GameRecord, imported_from: str | None = None) -> None:
+        self._record = game_record
+        self._cursor = game_record.last_index
+        self._exploration: ConnectFour | None = None
+        self._imported_from = imported_from
+        self._review = review(game_record)
+
+    def export(self) -> dict[str, Any]:
         with self._lock:
-            return game_state(self._game, self._origin)
+            return record.to_json(self._record)
 
-    def update(self, change: Callable[[ConnectFour], object]) -> GameState:
+    def _at_end(self) -> bool:
+        return self._cursor == self._record.last_index
+
+    def _display(self) -> ConnectFour:
+        return self._exploration if self._exploration is not None else self._record.game_at(self._cursor)
+
+    def _state(self) -> SessionState:
+        game_record = self._record
+        shown = game_state(self._display(), game_record.origin)
+        exploration = None
+        if self._exploration is not None:
+            exploration = ExplorationOut(
+                from_index=self._cursor,
+                first_move_number=self._exploration.start.pieces + 1,
+                moves=[MoveOut(column=m.column, row=m.row, player=m.player) for m in self._exploration.moves],
+            )
+        can_undo = self._exploration is not None or (
+            game_record.editable and self._at_end() and bool(game_record.segments[-1].moves)
+        )
+        return SessionState(
+            **shown.model_dump(),
+            record=RecordOut(
+                origin=game_record.origin,
+                editable=game_record.editable,
+                timed=game_record.timed,
+                video=VideoOut(name=game_record.video.name, synthetic=game_record.video.synthetic)
+                if game_record.video
+                else None,
+                imported_from=self._imported_from,
+                segments=[record_segment_out(segment, s + 1) for s, segment in enumerate(game_record.segments)],
+            ),
+            timeline=timeline_out(game_record),
+            cursor=self._cursor,
+            exploration=exploration,
+            can_undo=can_undo,
+            review=review_out(self._review),
+        )
+
+    def read(self) -> SessionState:
+        with self._lock:
+            return self._state()
+
+    def update(self, change: Callable[[], object]) -> SessionState:
         with self._lock:
             try:
-                change(self._game)
+                change()
             except ConnectFourError as error:
                 # 409 Conflict: the request is well-formed but the game's
                 # current state does not allow it (full column, game over...).
                 raise HTTPException(status_code=409, detail=str(error)) from error
-            return game_state(self._game, self._origin)
+            return self._state()
 
-    def replace(self, game: ConnectFour, origin: Origin) -> GameState:
+    def replace(self, game_record: GameRecord, imported_from: str | None = None) -> SessionState:
         with self._lock:
-            self._game = game
-            self._origin = origin
-            return game_state(self._game, self._origin)
+            self._load(game_record, imported_from)
+            return self._state()
+
+    # Actions: call through update(), which holds the lock.
+
+    def play(self, column: int) -> None:
+        if self._exploration is not None:
+            self._exploration.play(column)
+        elif self._record.editable and self._at_end():
+            self._record.append(column)
+            self._cursor = self._record.last_index
+            self._review = review(self._record)
+        else:
+            base = self._record.game_at(self._cursor)
+            if base.is_over:
+                raise PositionOverError()
+            explore = ConnectFour(check_position(base.board, base.current_player))
+            explore.play(column)  # raises (full column...) before anything changes
+            self._exploration = explore
+
+    def undo(self) -> None:
+        if self._exploration is not None:
+            self._exploration.undo()
+            if not self._exploration.moves:
+                self._exploration = None
+        elif not self._at_end():
+            raise NotAtEndError()
+        elif not self._record.editable:
+            raise RecordingIsReadOnlyError()
+        else:
+            self._record.pop()
+            self._cursor = self._record.last_index
+            self._review = review(self._record)
+
+    def goto(self, index: int) -> None:
+        if not 0 <= index <= self._record.last_index:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Position {index} does not exist; this game has positions 0-{self._record.last_index}.",
+            )
+        self._cursor = index
+        self._exploration = None
+
+    def stop_exploring(self) -> None:
+        self._exploration = None
+
+
+class GotoRequest(BaseModel):
+    index: int = Field(ge=0, description="Timeline index to show (see SessionState.timeline).")
+
+
+class VideoIn(BaseModel):
+    name: str = Field(max_length=300)
+    synthetic: bool = False
+
+
+class FromTrackingRequest(BaseModel):
+    video: VideoIn | None = Field(default=None, description="The video the tracked times refer to, if kept.")
+
+
+class ImportRequest(BaseModel):
+    record: Any = Field(description="A parsed game file (see record.py for the format).")
+    name: str | None = Field(default=None, max_length=300, description="The file name, to show.")
 
 
 def create_app() -> FastAPI:
@@ -435,37 +715,82 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": __version__}
 
     @app.get("/api/game")
-    def get_game() -> GameState:
+    def get_game() -> SessionState:
         return session.read()
 
     @app.post("/api/game/moves")
-    def play_move(request: MoveRequest) -> GameState:
-        return session.update(lambda game: game.play(request.column))
+    def play_move(request: MoveRequest) -> SessionState:
+        """Play at the end of a digital game, or explore from the displayed position."""
+        return session.update(lambda: session.play(request.column))
 
     @app.post("/api/game/undo")
-    def undo_move() -> GameState:
-        return session.update(lambda game: game.undo())
+    def undo_move() -> SessionState:
+        return session.update(session.undo)
+
+    @app.post("/api/game/goto")
+    def goto(request: GotoRequest) -> SessionState:
+        """Show another position of the record (drops any exploration)."""
+        return session.update(lambda: session.goto(request.index))
+
+    @app.post("/api/game/stop-exploring")
+    def stop_exploring() -> SessionState:
+        """Drop the explored moves and show the recorded position again."""
+        return session.update(session.stop_exploring)
 
     @app.post("/api/game/new")
-    def new_game() -> GameState:
-        return session.replace(ConnectFour(), "new")
+    def new_game() -> SessionState:
+        return session.replace(GameRecord.from_game(ConnectFour(), "new"))
 
     @app.post("/api/game/example")
-    def load_example() -> GameState:
-        return session.replace(ConnectFour.from_moves(EXAMPLE_MOVES), "example")
+    def load_example() -> SessionState:
+        return session.replace(GameRecord.from_moves(EXAMPLE_MOVES, "example"))
 
     @app.post("/api/game/coach-example")
-    def load_coach_example() -> GameState:
-        return session.replace(ConnectFour.from_moves(COACH_EXAMPLE_MOVES), "coach_example")
+    def load_coach_example() -> SessionState:
+        return session.replace(GameRecord.from_moves(COACH_EXAMPLE_MOVES, "coach_example"))
+
+    @app.post("/api/game/review-example")
+    def load_review_example() -> SessionState:
+        """A finished sample game whose review flags a move."""
+        return session.replace(GameRecord.from_moves(REVIEW_EXAMPLE_MOVES, "review_example"))
 
     @app.post("/api/game/position")
-    def start_from_position(request: StartPositionRequest) -> GameState:
+    def start_from_position(request: StartPositionRequest) -> SessionState:
         """Replace the game with one that starts from an accepted (photographed or tracked) position."""
         try:
             game = ConnectFour.from_position(request.board, request.to_move)
         except InvalidBoardError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-        return session.replace(game, request.origin)
+        return session.replace(GameRecord.from_game(game, request.origin))
+
+    @app.post("/api/game/from-tracking")
+    def from_tracking(request: FromTrackingRequest) -> SessionState:
+        """Copy the tracked game (every segment, with move times) into the replay."""
+        video = VideoInfo(request.video.name, request.video.synthetic) if request.video else None
+        with tracking.lock:
+            segments = list(tracking.tracker.segments) if tracking.tracker else []
+            try:
+                tracked = GameRecord.from_segments(segments, video)
+            except RecordError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
+        return session.replace(tracked)
+
+    @app.get("/api/game/export", responses={200: {"content": {"application/json": {}}}})
+    def export_game() -> JSONResponse:
+        """The recorded game as a version-1 game file (explored moves are not included)."""
+        return JSONResponse(
+            session.export(),
+            headers={"Content-Disposition": 'attachment; filename="connect-four-game.json"', "Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/game/import")
+    def import_game(request: ImportRequest) -> SessionState:
+        """Load a game file: every move is checked against the rules."""
+        try:
+            loaded = record.from_json(request.record)
+        except RecordError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return session.replace(loaded, request.name)
 
     @app.post("/api/position/check")
     def check(request: PositionRequest) -> PositionCheck:

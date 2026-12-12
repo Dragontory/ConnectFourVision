@@ -26,7 +26,69 @@ export interface GameState {
   first_move_number: number; // number of moves[0]: 1 + pieces on start_board
 }
 
-export type GameOrigin = "new" | "example" | "coach_example" | "photo" | "tracked";
+export type GameOrigin = "new" | "example" | "coach_example" | "review_example" | "photo" | "tracked";
+
+// Mirrors SessionState in backend/connect_four_vision/api.py: the displayed
+// position (the GameState fields) plus the game record it belongs to.
+
+export interface SessionState extends GameState {
+  record: GameRecordInfo;
+  timeline: TimelineEntry[]; // every position of the record, in order
+  cursor: number; // timeline index on show (or where the exploration branches off)
+  exploration: Exploration | null; // moves tried from the cursor; null when not exploring
+  can_undo: boolean;
+  review: Review;
+}
+
+export interface VideoInfo {
+  name: string;
+  synthetic: boolean;
+}
+
+export interface GameRecordInfo {
+  origin: GameOrigin;
+  editable: boolean; // digital games: a move at the end extends them. Tracked: moves explore.
+  timed: boolean; // moves have times (seconds into the video)
+  video: VideoInfo | null; // which video the times refer to (name only)
+  imported_from: string | null; // file name, for a game loaded from a file
+  segments: Segment[];
+}
+
+export interface TimelineEntry {
+  index: number;
+  segment: number; // 1, 2, ...
+  number: number | null; // the move just played; null at a segment's start
+  column: number | null;
+  player: Player | null;
+  time: number | null; // seconds, when known
+}
+
+export interface Exploration {
+  from_index: number;
+  first_move_number: number;
+  moves: Move[];
+}
+
+export interface Mistake {
+  number: number; // the flagged move
+  segment: number;
+  index_before: number; // timeline index of the position it was played from
+  player: Player;
+  played: number;
+  time: number | null;
+  winning_replies: number[]; // the opponent's immediate wins after it
+  safe_alternatives: number[]; // best first
+  suggestion: number;
+  wins_available: number[]; // the player could have won here
+  threats_before: number[]; // the opponent already threatened these
+  punished: boolean; // the opponent won with the very next move
+}
+
+export interface Review {
+  complete: boolean; // the game is over
+  moves_checked: number;
+  mistakes: Mistake[]; // in order; the first is the one to look at
+}
 
 // Mirrors PositionCheck in backend/connect_four_vision/api.py.
 
@@ -111,13 +173,13 @@ export interface TrackedMove {
   column: number;
   row: number;
   player: Player;
-  time: number; // seconds: when the new piece was first seen
+  time: number | null; // seconds: when the new piece was first seen; null if not timed
 }
 
 export interface Segment {
   index: number;
   reason: "start" | "resync";
-  start_time: number;
+  start_time: number | null;
   note: string;
   start_board: Cell[][];
   start_to_move: Player | null;

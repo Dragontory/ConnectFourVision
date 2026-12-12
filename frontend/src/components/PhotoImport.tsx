@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { api } from "../api";
 import { loadPhoto, type LoadedPhoto } from "../photo";
-import type { GameState, PhotoReading, Point } from "../types";
+import type { SessionState, PhotoReading, Point } from "../types";
 import { BoardEditor, cellName, fromLabel, type EditorCell } from "./BoardEditor";
 import { CORNER_NAMES, CornerOrderDiagram, CornerPicker } from "./CornerPicker";
 import { PositionReview, usePositionReview } from "./PositionReview";
@@ -9,7 +9,7 @@ import { RectifiedView } from "./RectifiedView";
 
 interface PhotoImportProps {
   /** Called with the new game once the user accepts a position. */
-  onAccepted: (game: GameState, askCoach: boolean) => void;
+  onAccepted: (game: SessionState, askCoach: boolean) => void;
 }
 
 type ReadState = { status: "idle" } | { status: "reading" } | { status: "error"; message: string };

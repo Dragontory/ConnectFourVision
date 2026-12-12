@@ -2,16 +2,35 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { api } from "../api";
 import { captureFrame, formatTime, frameSize, seekTo, sleep, type FrameSize } from "../frames";
 import type { LoadedPhoto } from "../photo";
-import type { CellLabel, GameState, PhotoReading, Point, TrackState } from "../types";
+import type { CellLabel, GameState, PhotoReading, Point, SessionState, TrackState } from "../types";
 import { Board } from "./Board";
 import { BoardEditor, fromLabel, type EditorCell } from "./BoardEditor";
 import { CORNER_NAMES, CornerOrderDiagram, CornerPicker } from "./CornerPicker";
 import { PositionReview, usePositionReview } from "./PositionReview";
-import { TrackMoveList } from "./TrackMoveList";
+import { MoveList } from "./MoveList";
 
 type Source =
   | { kind: "camera"; stream: MediaStream }
-  | { kind: "recording"; url: string; name: string; synthetic: boolean };
+  | { kind: "recording"; url: string; name: string; synthetic: boolean; blob: Blob };
+
+/** The video a tracked game's move times refer to, handed to the replay. */
+export interface TrackedVideo {
+  blob: Blob;
+  name: string;
+  synthetic: boolean;
+  /** Recorded from the camera in this tab, so it exists nowhere else: offer to save it. */
+  recorded: boolean;
+}
+
+// Camera video kept for the replay: VP8 is quick to encode on a laptop CPU.
+const RECORDING_TYPES = ["video/webm;codecs=vp8", "video/webm"];
+const RECORDING_BITS_PER_SECOND = 1_000_000; // about 7.5 MB a minute
+const canRecord = typeof MediaRecorder !== "undefined";
+
+function recordingName(started: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `camera-${started.getFullYear()}-${pad(started.getMonth() + 1)}-${pad(started.getDate())}-${pad(started.getHours())}${pad(started.getMinutes())}.webm`;
+}
 
 const FRAME_INTERVAL_MS = 200; // camera: at most 5 frames a second
 const RECORDING_STEP = 0.2; // recording: analyse one frame every 0.2 s of video
@@ -63,7 +82,8 @@ const labelsToCells = (labels: CellLabel[][]): EditorCell[][] => labels.map((row
 interface TrackViewProps {
   /** False while another tab is shown: a running camera is paused meanwhile. */
   active: boolean;
-  onOpenInPlay: (game: GameState) => void;
+  /** The tracked game, loaded into the replay, with its video when there is one. */
+  onOpenInPlay: (game: SessionState, video: TrackedVideo | null) => void;
 }
 
 export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
@@ -72,6 +92,10 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
   const [source, setSource] = useState<Source | null>(null);
   const sourceRef = useRef<Source | null>(null);
   sourceRef.current = source;
+  // Camera video kept for the replay (in this tab only).
+  const [keepVideo, setKeepVideo] = useState(canRecord);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const recorded = useRef<{ chunks: Blob[]; started: Date }>({ chunks: [], started: new Date() });
   const [videoReady, setVideoReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -121,8 +145,56 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     setRunning(false);
   }, []);
 
+  const stopRecorder = useCallback(() => {
+    if (recorder.current?.state === "recording") recorder.current.stop();
+    recorder.current = null;
+    recorded.current = { chunks: [], started: new Date() };
+  }, []);
+
+  const startRecorder = (stream: MediaStream) => {
+    stopRecorder();
+    if (!canRecord || !keepVideo) return;
+    const mimeType = RECORDING_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
+    try {
+      const next = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: RECORDING_BITS_PER_SECOND });
+      const store = { chunks: [] as Blob[], started: new Date() };
+      next.ondataavailable = (event) => {
+        if (event.data.size > 0) store.chunks.push(event.data);
+      };
+      next.start(1000);
+      recorder.current = next;
+      recorded.current = store;
+    } catch {
+      setNotice("This browser can't record the camera, so the replay will have no video. Tracking works as usual.");
+    }
+  };
+
+  /** The video the move times refer to, or null when none was kept. */
+  const keptVideo = async (): Promise<TrackedVideo | null> => {
+    const current = sourceRef.current;
+    if (current?.kind === "recording")
+      return { blob: current.blob, name: current.name, synthetic: current.synthetic, recorded: false };
+    const active = recorder.current;
+    if (!active) return null;
+    if (active.state === "recording") {
+      await new Promise<void>((resolve) => {
+        active.addEventListener("dataavailable", () => resolve(), { once: true });
+        active.requestData(); // everything recorded so far; recording carries on
+      });
+    }
+    const { chunks, started } = recorded.current;
+    if (chunks.length === 0) return null;
+    return {
+      blob: new Blob(chunks, { type: active.mimeType || "video/webm" }),
+      name: recordingName(started),
+      synthetic: false,
+      recorded: true,
+    };
+  };
+
   const closeSource = useCallback(() => {
     stopLoop();
+    stopRecorder();
     const current = sourceRef.current;
     if (current?.kind === "camera") current.stream.getTracks().forEach((t) => t.stop());
     if (current?.kind === "recording") URL.revokeObjectURL(current.url);
@@ -135,7 +207,7 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     setResyncBase(null);
     setFinished(false);
     setNotice(null);
-  }, [stopLoop]);
+  }, [stopLoop, stopRecorder]);
 
   const chooseSource = (next: Source) => {
     closeSource();
@@ -172,7 +244,8 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
   const onFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (file) chooseSource({ kind: "recording", url: URL.createObjectURL(file), name: file.name, synthetic: false });
+    if (file)
+      chooseSource({ kind: "recording", url: URL.createObjectURL(file), name: file.name, synthetic: false, blob: file });
   };
 
   const openDemo = async () => {
@@ -180,7 +253,7 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
     setError(null);
     try {
       const blob = await api.demoVideo();
-      chooseSource({ kind: "recording", url: URL.createObjectURL(blob), name: "demo recording", synthetic: true });
+      chooseSource({ kind: "recording", url: URL.createObjectURL(blob), name: "demo recording", synthetic: true, blob });
     } catch (caught) {
       setError(errorText(caught));
     } finally {
@@ -267,7 +340,8 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
         setTrack(await api.recalibrate(placed, size.width, size.height));
       } else {
         setTrack(await api.startTracking(placed, size.width, size.height, source.kind));
-        clock.current = performance.now();
+        clock.current = performance.now(); // move times count from here; so does the kept video
+        if (source.kind === "camera") startRecorder(source.stream);
         nextIndex.current = 0;
         setFinished(false);
       }
@@ -422,10 +496,10 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
   };
 
   const openInPlay = async () => {
-    const game = track?.game;
-    if (!game) return;
     try {
-      onOpenInPlay(await api.startFromPosition(game.board, game.current_player, "tracked"));
+      const video = await keptVideo();
+      const state = await api.fromTracking(video && { name: video.name, synthetic: video.synthetic });
+      onOpenInPlay(state, video);
     } catch (caught) {
       setError(errorText(caught));
     }
@@ -455,6 +529,13 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
             </button>
             <input ref={fileInput} type="file" accept="video/*" hidden onChange={onFile} />
           </div>
+          {canRecord && (
+            <label className="keep-video">
+              <input type="checkbox" checked={keepVideo} onChange={(event) => setKeepVideo(event.target.checked)} />
+              Keep the camera video for the replay. It stays in this browser tab (about 7.5 MB a minute) until you save
+              it from the Play tab; nothing is uploaded.
+            </label>
+          )}
           <p className="hint">
             Point the camera at the front of the board and keep it still: the corners you click are used
             for every frame. The picture stays on this computer; frames go only to the local backend. The
@@ -626,8 +707,8 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
                 <button type="button" onClick={openResync} disabled={!track.proposal || resyncBase !== null}>
                   {resyncLabel}
                 </button>
-                <button type="button" onClick={() => void openInPlay()} disabled={!track.game}>
-                  Open in Play tab
+                <button type="button" onClick={() => void openInPlay()} disabled={track.segments.length === 0}>
+                  Replay in Play tab
                 </button>
               </div>
 
@@ -674,7 +755,7 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
               )}
 
               <h2>Moves</h2>
-              <TrackMoveList segments={track.segments} />
+              <MoveList segments={track.segments} />
               <p className="track__stats">
                 {track.frames} frames read
                 {track.repeated > 0 ? ` · ${track.repeated} repeated frames skipped` : ""}
