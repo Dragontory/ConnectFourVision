@@ -64,7 +64,7 @@ No camera or board needed. Start the app ([Windows quick start](#windows-quick-s
 
 Tested with Python 3.13, Node 22.19 and Edge on Windows 11, and with Python 3.12, Python 3.14 and Node 22.24 on Linux. The backend installs OpenCV (`opencv-python-headless`) and NumPy from prebuilt wheels: no compiler is needed, but the first install downloads about 60 MB.
 
-> **Use a normal Windows folder** such as `C:\dev\ConnectFourVision`. Running the Windows commands below on a WSL path (`\\wsl.localhost\...`) breaks `npm run`, because `cmd.exe` cannot use a UNC path as its working directory.
+> **Use PowerShell in a normal Windows folder** such as `C:\dev\ConnectFourVision`. Running the Windows commands below on a WSL path (`\\wsl.localhost\...`) breaks `npm run`, because `cmd.exe` cannot use a UNC path as its working directory. If your clone is inside WSL, use the bash commands in [Linux or WSL](#linux-or-wsl-bash) instead.
 
 ### Install and start (PowerShell)
 
@@ -98,6 +98,54 @@ npm --prefix frontend run dev
 ```
 
 Open **http://localhost:5173**. Stop either server with `Ctrl+C`. If the page shows "Can't reach the backend on port 8000", start terminal 1 and press **Retry**.
+
+### Linux or WSL (bash)
+
+The PowerShell commands above fail in a bash terminal, WSL's included:
+
+- bash reads `\` as an escape character, so `.\.venv\Scripts\python.exe` becomes `..venvScriptspython.exe`;
+- `py` is not the Windows Python launcher;
+- WSL's `npm` may be the Windows one, which reports `node: not found`.
+
+In bash, use a Linux Python and a Linux Node, from the repository root. First time only:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+```
+
+On Ubuntu, if `venv` fails, install it with `sudo apt install python3-venv`. Python must be 3.12 or newer (`python3 --version`).
+
+You also need a Linux Node.js 20.19+ or 22.12+. If `node --version` says "not found", install Node 22 for your user with [nvm](https://github.com/nvm-sh/nvm) (its official installer):
+
+```bash
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+```
+
+Then open a new terminal and run:
+
+```bash
+nvm install 22
+npm --prefix frontend ci
+```
+
+Start the app in two terminals:
+
+```bash
+# Terminal 1: backend
+.venv/bin/python -m uvicorn connect_four_vision.api:app --app-dir backend --reload --reload-dir backend --port 8000
+
+# Terminal 2: frontend
+npm --prefix frontend run dev
+```
+
+Open **http://localhost:5173**. On WSL, a Windows browser works, because WSL forwards `localhost` to Windows. In the test commands below, use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`.
+
+This route was checked in WSL Ubuntu with Python 3.14 and Node 22.24, from a copy of the repository:
+
+- the install runs;
+- both servers start;
+- Windows reaches the page and the API on `localhost`.
 
 ## How to play
 
@@ -837,7 +885,8 @@ Known ways the app fails or misleads, and what to do about each. Most come from 
 | `npm : ... running scripts is disabled on this system` | Type `npm.cmd` instead of `npm`, or run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once. |
 | `'py' is not recognized` | Install Python from python.org with the "py launcher" option, or use `python -m venv .venv`. |
 | `Port 5173 is already in use` or `address already in use` for port 8000 | Another copy is already running. Close it, or stop the program that uses that port. |
-| `tsc` prints its help text, or "UNC paths are not supported" | The project is on a `\\wsl.localhost\...` path. Clone it into a normal Windows folder. |
+| `tsc` prints its help text, or "UNC paths are not supported" | The project is on a `\\wsl.localhost\...` path. Clone it into a normal Windows folder, or run the [bash commands](#linux-or-wsl-bash) inside WSL. |
+| `..venvScriptspython.exe: command not found`, `py: error: unrecognized arguments`, or `exec: node: not found` | PowerShell commands were typed into a bash terminal, such as WSL's. Use the [Linux or WSL](#linux-or-wsl-bash) commands. |
 | Coach stays on "Analysing…" much longer than the think time | The backend starts a separate worker process for the coach. Check terminal 1 for errors, then restart the backend. |
 | `ModuleNotFoundError: No module named 'cv2'` or `'numpy'` | Run the `pip install -r backend\requirements.txt` line again. |
 | "This browser can't open that file" | Use a JPEG or PNG. Convert HEIC photos to JPEG first. |
