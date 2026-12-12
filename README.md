@@ -1,48 +1,76 @@
 # Connect Four Vision
 
-Point a webcam at a physical Connect Four board, and the app reconstructs the game, lets you replay it, and offers an optional Coach that ranks the best next moves.
+[![CI](https://github.com/Dragontory/ConnectFourVision/actions/workflows/ci.yml/badge.svg)](https://github.com/Dragontory/ConnectFourVision/actions/workflows/ci.yml)
 
-> **Status: Iteration 5 of 6 — digital board, Coach mode, photo import, live tracking, replay and review.**
-> Screenshots, CI and the final release checks come next. See [Roadmap](#roadmap).
+Point a webcam at a physical Connect Four board, and the app reconstructs the game, lets you replay it, and offers an optional Coach that ranks the best next moves. It runs locally on a regular Windows laptop CPU, with no accounts, API keys, paid services or GPU.
+
+![The app tracking its demo recording: the camera picture with a sampling dot on every hole, beside the board it reconstructs move by move](docs/images/tracking-demo.gif)
+
+*The running app tracking its built-in demo recording: the camera picture with a dot on every sampled hole (left), and the board it reconstructs (right). The status shows a move being confirmed, and "View blocked" while a hand covers the board. The recording is **computer-generated**, not filmed, and the GIF runs faster than real time.*
+
+> **Status: complete (all six planned iterations).** The digital board, Coach, photo import, live tracking, replay, review and game files all work.
 >
-> Photo reading and tracking have been tested only on **synthetic (computer-generated) images and recordings**, including a fake webcam fed with them. They have not been tested with a real board or a real webcam. See [Testing with your own photo](#testing-with-your-own-photo) and [Testing with a real camera](#testing-with-a-real-camera).
+> **Not yet tested with a real board or a real webcam.** Photo reading and tracking have been tested only on **synthetic (computer-generated) images and recordings**, including a fake webcam fed with them. See [Test results](#test-results) and [Physical-board checks](#physical-board-checks).
 
-Runs locally on a regular Windows laptop CPU. No accounts, API keys, paid services or GPU.
+## Contents
 
-## What works now
+- [What it does](#what-it-does)
+- [60-second demo](#60-second-demo)
+- [Windows quick start](#windows-quick-start)
+- Using the app: [How to play](#how-to-play) · [Coach mode](#coach-mode) · [Import a photo](#import-a-photo) · [Track a live game](#track-a-live-game) · [Replay and review](#replay-and-review)
+- [Camera calibration guide](#camera-calibration-guide)
+- [Coach algorithm and limitations](#coach-algorithm-and-limitations)
+- [Architecture](#architecture)
+- [Running the tests](#running-the-tests) · [Test results](#test-results) · [Synthetic fixtures](#synthetic-fixtures) · [Physical-board checks](#physical-board-checks)
+- [Known failure cases](#known-failure-cases)
+- [Troubleshooting](#troubleshooting)
+- [Roadmap](#roadmap)
 
-- Two-player Connect Four on the standard upright board: 7 columns (numbered 1–7) and 6 rows. Red moves first.
-- Click a column, or press keys **1–7**, to drop a piece. Hovering a column previews where the piece will land.
-- The panel shows whose turn it is and the move list.
-- Wins are detected horizontally, vertically and on both diagonals. The winning line is ringed and the other pieces fade.
-- A full board with no four in a row is a draw.
-- **Undo** takes back the last move, including a winning one. **New game** clears the board. **Load example** loads a short legal opening.
-- **Replay**: step through any game with ◀ ▶, the slider, the arrow keys or the move list. The board, the move list and (for a tracked game) the video stay in step, and the coach analyses whichever position is on show. Clicking a column in an earlier position **explores** a different move without changing the game.
-- **Review**: flags the first move that let the opponent win immediately although a safe move existed, with the move played, the winning reply and a safe alternative. **Review example** loads a sample game.
-- **Game files**: **Export game** saves the game as a JSON file (start position, moves and their times); **Import game…** loads one back, checking every move.
-- **Coach** (optional): ranks every legal column for the player to move, marks the top pick on the board and explains each choice with facts the search can prove. You still choose the move. **Coach example** loads a position where Red must block, so you can check the coach in seconds.
-- **Import photo**: upload a photo of a board (or use the built-in synthetic sample), click the four corner holes, and see the straightened board with every sampled spot marked. Correct any hole, let the app check the position against the rules, then accept it and play on or ask the coach.
-- **Track live**: watch a real game through the webcam, or analyse an uploaded recording (a generated demo recording is built in). The camera picture sits beside the tracked board. A move is recorded only once several frames agree on exactly one legal drop by the player to move. Hands, flicker and repeated frames are ignored. Missed moves pause recording and offer a resync instead of a guess. Every move gets a timestamp, and **Replay in Play tab** replays the game next to its video.
+## What it does
 
-## Requirements
+- **Play** two-player Connect Four on the standard upright board: 7 columns (numbered 1–7) and 6 rows. Red moves first. Click a column or press **1–7**. Wins (horizontal, vertical, both diagonals) and draws are detected, and **Undo**, **New game** and **Load example** work as you would expect.
+- **Coach** (optional): ranks every legal column for the player to move, marks the top pick on the board, and explains each choice with facts the search can prove. You still choose the move.
+- **Import photo**: upload a photo of a board, click the four corner holes, and see the straightened board with every sampled spot marked. Correct any hole, let the app check the position against the rules, then play on from it or ask the coach.
+- **Track live**: watch a real game through the webcam, or analyse an uploaded recording (a computer-generated demo recording is built in). A move is recorded only once several frames agree on exactly one legal drop by the player to move. Hands, flicker and repeated frames are ignored. Missed moves pause recording and offer a resync instead of a guess.
+- **Replay**: step through any game with the board, the move list and the video in step. The coach analyses whichever position is on show, and trying another move **explores** without changing the recorded game.
+- **Review**: flags the first move that let the opponent win immediately although a safe move existed, with the winning reply and a safe alternative.
+- **Game files**: export a game as versioned JSON (start position, moves, timestamps) and import it again.
+
+## 60-second demo
+
+No camera or board needed. Start the app ([Windows quick start](#windows-quick-start)), open **http://localhost:5173**, and follow the steps in order. The clicking takes about a minute; the demo recording is then analysed for about 30 seconds on its own before the last step.
+
+| When | Do this | You should see |
+| --- | --- | --- |
+| 0:00 | **Track live → Use demo recording** | "Preparing the demo recording…". It is made the first time you ask, in under a minute. Carry on meanwhile. |
+| 0:05 | **Play → Coach example** | The coach turns on and marks **column 7**: "Blocks Yellow's immediate win." Every other column is a **Proven loss**. |
+| 0:15 | **Review example** | Yellow wins on move 16. The **Review** card flags **move 7**: Red played column 7 although Yellow threatened column 6. |
+| 0:25 | **Show the position before move 7**, then press **→** and **←** | The board, the move list and the replay bar step together. Before move 7, the coach says **Best for Red on move 7: column 6**. |
+| 0:45 | **Track live**: once the recording shows, click the centres of its four corner holes, clockwise from the top-left, then **Start tracking** | A dot on every hole. The moves then appear one by one as the recording is analysed, with **View blocked** while a hand covers the board, until **Game over**: Red wins on move 13. |
+| 1:30 | **Replay in Play tab** | The recording above the board. Stepping through the moves moves the video, and playing the video moves the board. |
+
+![Replaying the review example: the position before move 7, with the coach recommending column 6 and the replay bar showing position 7 of 17](docs/images/coach-replay.png)
+
+## Windows quick start
+
+### Requirements
 
 | Tool | Version | Check with |
 | --- | --- | --- |
 | Windows | 10 or 11 | |
 | Python | 3.12 or newer (NumPy 2.5 needs 3.12) | `py --list` |
 | Node.js | 20.19+ or 22.12+ | `node --version` |
+| Browser | Microsoft Edge (tested) or Chrome, for the camera and video features | |
 
-Tested with Python 3.13 and Node 22.19 on Windows 11, and with Python 3.14 on Linux. The backend installs OpenCV (`opencv-python-headless`) and NumPy from prebuilt wheels: no compiler is needed, but the first install downloads about 60 MB.
+Tested with Python 3.13, Node 22.19 and Edge on Windows 11, and with Python 3.12, Python 3.14 and Node 22.24 on Linux. The backend installs OpenCV (`opencv-python-headless`) and NumPy from prebuilt wheels: no compiler is needed, but the first install downloads about 60 MB.
 
 > **Use a normal Windows folder** such as `C:\dev\ConnectFourVision`. Running the Windows commands below on a WSL path (`\\wsl.localhost\...`) breaks `npm run`, because `cmd.exe` cannot use a UNC path as its working directory.
 
-## Quick start (PowerShell)
+### Install and start (PowerShell)
 
-Run every command from the repository root. Use two terminals.
+Clone the repository, then run every command from its root folder, in two terminals.
 
-### Terminal 1: backend (FastAPI, port 8000)
-
-First time only (Iteration 4 adds no new packages; if you last installed before Iteration 3, run the `pip install` line again: it adds OpenCV and NumPy):
+**Terminal 1: backend (FastAPI, port 8000).** First time only:
 
 ```powershell
 py -3 -m venv .venv
@@ -57,9 +85,7 @@ Start it:
 
 The commands call the virtual environment's `python.exe` directly, so you never need to run `Activate.ps1`, which PowerShell's default execution policy often blocks.
 
-### Terminal 2: frontend (Vite, port 5173)
-
-First time only:
+**Terminal 2: frontend (Vite, port 5173).** First time only:
 
 ```powershell
 npm --prefix frontend ci
@@ -71,17 +97,17 @@ Start it:
 npm --prefix frontend run dev
 ```
 
-Open **http://localhost:5173**. Stop either server with `Ctrl+C`.
+Open **http://localhost:5173**. Stop either server with `Ctrl+C`. If the page shows "Can't reach the backend on port 8000", start terminal 1 and press **Retry**.
 
 ## How to play
 
-1. Red moves first in a new game. Click anywhere in a column, or press its number key (1–7). The piece falls to the lowest empty hole.
+1. Red moves first in a new game. Click anywhere in a column, or press its number key (1–7). The piece falls to the lowest empty hole. Hovering a column previews where the piece will land.
 2. The panel says whose turn it is and which move comes next (for example, "Red to move" and "Move 9"), and lists every move.
-3. Connecting four rings the winning pieces and ends the game. Further clicks do nothing until you press **Undo** or **New game**.
+3. Connecting four rings the winning pieces, fades the others and ends the game. A full board with no four in a row is a draw. Further clicks do nothing until you press **Undo** (which takes back any move, including a winning one) or **New game**.
 4. To look back, use the replay bar under the board, the arrow keys or the move list; see [Replay and review](#replay-and-review).
 5. **Load example** plays columns 4, 4, 4, 4, 3, 2, 5, 6. Red is then to move, with three in a row along the bottom, blocked at both ends by Yellow.
 
-The game lives in the backend's memory. Refreshing the page keeps it; restarting the backend starts a new game.
+The game lives in the backend's memory. Refreshing the page keeps it; restarting the backend starts a new game, so [export it](#game-files-json) first if you want to keep it.
 
 ## Coach mode
 
@@ -90,6 +116,8 @@ Turn on the **Coach** switch. It analyses the board on screen whenever the board
 - The **top recommendation** gets a green label above its column and a dashed green ring where the piece would land.
 - The **ranked list** below the switch shows every legal column, best first. Full columns are left out.
 - **Coach example** loads columns 3, 4, 4, 5, 5, 6 and switches the coach on. Yellow has three in a row along the bottom and threatens column 7. Expect column 7 at the top with "Blocks Yellow's immediate win.", and every other column marked **Proven loss** with "Lets Yellow win immediately in column 7."
+
+How the search works and where it falls short: see [Coach algorithm and limitations](#coach-algorithm-and-limitations).
 
 ### Reading the rankings
 
@@ -114,24 +142,6 @@ The explanation under each column only states things the engine checks directly:
 - "No forced result found. Heuristic estimate +12.", for everything else.
 
 **Ties** are broken the same way every time: the column nearest the centre first, then the one further left (4, 3, 5, 2, 6, 1, 7). The panel says when the top columns tie.
-
-### How the search works
-
-The coach lives in `backend/connect_four_vision/coach.py`. It reuses the engine's board checks but searches on its own fast bitboard.
-
-1. **Quick checks** run first, with no time limit: immediate wins, immediate blocks, and moves that hand the opponent an immediate win. They always produce a usable ranking, even with a think time of 0.
-2. **Negamax with alpha-beta pruning** then searches each legal column with a full window, so every column gets an exact score at that depth, not just the best one. A transposition table remembers positions it has already searched. Moves are tried **centre-first**.
-3. **Iterative deepening** searches to depth 1, then 2, and so on until the think time runs out. Only the last depth that finished is used.
-4. Positions at the depth limit get a **heuristic**: open three-in-a-row threats, plus how many possible lines of four pass through each piece. A win always scores higher than any heuristic value, so proven results and estimates never mix up.
-
-The search runs in a separate worker process. Pure-Python search would otherwise hold Python's GIL and slow every other request; measured on a Windows laptop, a move took about 230 ms during a search instead of 16 ms. When the board changes, the UI cancels the request it no longer needs and ignores any answer for an old board. The backend stops a superseded search within milliseconds.
-
-### Limits
-
-- **Search depth.** With the default 1 s think time, expect roughly 9–13 moves ahead in the middlegame on a laptop CPU. That was measured with Python 3.13 on Windows, which searches about 65,000 positions per second. Connect Four games last up to 42 moves, so the coach does not play perfectly from the opening: early on, most columns are **Estimates**. Near the end of a game, the search often proves every result.
-- **The heuristic is simple.** It knows nothing about deeper Connect Four strategy such as odd and even threats. Treat close estimates (a few points apart) as roughly equal.
-- **One analysis at a time.** A new request stops the previous one, even from another browser tab.
-- **Side to move.** It comes from the piece counts. When both colours have the same number of pieces (possible after a photo import), the UI sends the player you chose when you accepted the photo.
 
 ## Import a photo
 
@@ -166,6 +176,8 @@ Two pictures appear side by side:
 
 - **Left: the straightened board.** The four clicks define a perspective transform (OpenCV `getPerspectiveTransform`), which warps the photo into a front-facing view with 80 pixels between hole centres. Each circle marks the disc sampled in that hole. Uncertain holes are ringed in orange with a **?**.
 - **Right: what was read**, as an editable board. Click a hole to cycle it **empty → red → yellow → empty**. A purple dot marks your corrections. They are kept if you move a corner afterwards, and cleared by **Reset corners** or a new photo.
+
+![The synthetic sample photo after the four clicks: the straightened board with every sampled disc marked (left) and the board as read (right), with the glare hole in column 2 flagged as uncertain](docs/images/photo-read.png)
 
 The sampled spots are also drawn as dots on the photo itself, so you can see that each landed in its hole. Point at any hole, in either picture or the editor, to see why it was read that way, with the colour shares behind it.
 
@@ -204,14 +216,7 @@ A photo shows where the pieces are, not the order in which they were played. So 
 - **Undo** takes back moves played since the photo, and stops there;
 - the coach and the rules work exactly as in a normal game.
 
-### Known limits
-
-- **No real photos were tested.** Everything above was verified on synthetic photos only.
-- **Board colours are assumed:** a blue frame, red and yellow pieces, and a plain background behind the empty holes that is not red, yellow or blue. A board in other colours, a red or yellow wall behind the board, or coloured objects seen through empty holes will confuse it.
-- **Lighting.** Strong coloured light can push colours across the hue limits. In synthetic tests, a strong warm tint (blue channel at 60%) made every empty hole read as yellow; validation then refused the board because of impossible piece counts. A heavy washed-out haze made some pieces read as empty.
-- **Glare** is caught only when some piece colour still shows at the edge of the hole. A reflection covering a whole piece reads as empty.
-- **Corner clicks** within about a fifth of the hole spacing read correctly. Further off, holes are flagged uncertain ("Check the corner clicks") rather than misread.
-- **Steep angles.** The perspective transform assumes a flat grid. A very oblique view also shows the inside walls of the holes, which may be misread.
+What can go wrong with photos: see [Known failure cases](#known-failure-cases).
 
 ## Track a live game
 
@@ -219,15 +224,13 @@ Open the **Track live** tab and choose what to watch:
 
 - **Use camera**: the browser asks for permission the first time (see [Camera permissions](#camera-permissions)).
 - **Upload recording…**: a video of a game, in MP4 (H.264) or WebM.
-- **Use demo recording**: a generated 26-second recording of a 13-move game with hands in the way. It is computer-generated, the page says so, and it needs no camera. Preparing it takes about 20 seconds the first time.
+- **Use demo recording**: a generated 26-second recording of a 13-move game with hands in the way. It is computer-generated, the page says so, and it needs no camera. It is made the first time you ask for it: about 20 seconds on Linux and 45 on a Windows laptop. It is then kept until the backend restarts.
 
 Frames go only to the local backend. Nothing is uploaded or saved.
 
 ### 1. Calibrate once
 
-Calibrating works like [importing a photo](#2-click-the-four-corner-holes-in-order): click the centres of the four corner holes, clockwise from the top-left. For a camera, first press **Take a still**. For a recording, pick a frame where the board is clearly visible with the slider.
-
-After the fourth click, a dot appears on every hole. Check that each one sits inside its hole, then press **Start tracking**. These corners are used for **every** frame (fixed calibration), so the camera and the board must stay put. If either moves, press **Recalibrate**: the game recorded so far is kept.
+Click the centres of the four corner holes, clockwise from the top-left, as when [importing a photo](#2-click-the-four-corner-holes-in-order). For a camera, first press **Take a still**. For a recording, pick a frame where the board is clearly visible with the slider. Check that a dot sits inside every hole, then press **Start tracking**. The [Camera calibration guide](#camera-calibration-guide) covers camera placement, lighting and when to recalibrate.
 
 ### 2. Play
 
@@ -269,7 +272,7 @@ If the board goes back to matching the game (for example, a wrongly dropped piec
 ### Controls
 
 - **Pause / Resume** (camera): frames are ignored while paused. Moves made meanwhile show up as missed moves when you resume. Switching to another tab pauses the camera as well, and coming back resumes it.
-- **Pause analysis / Continue analysis** (recording): a recording is analysed at 5 frames per second of video, as fast as the computer allows. It is read from start to end. Analysis pauses by itself when the board has been out of sync for 2 seconds, so you can resync at that point.
+- **Pause analysis / Continue analysis** (recording): a recording is analysed at 5 frames per second of video, as fast as the computer allows (the demo recording takes about 30 seconds). It is read from start to end. Analysis pauses by itself when the board has been out of sync for 2 seconds, so you can resync at that point.
 - **Recalibrate**: click the corners again; the game so far is kept.
 - **Replay in Play tab**: copies the tracked game, every segment with its move times, to the Play tab, with its video, and turns the coach on. See [Replay and review](#replay-and-review). You can come back and keep tracking; press it again for the latest moves.
 - **Change source**: stops the camera or closes the recording.
@@ -282,14 +285,6 @@ If the board goes back to matching the game (for example, a wrongly dropped piec
 - Only one app can use a camera at a time. Close the Camera app, Teams, Zoom and similar before you start.
 - Browsers allow cameras only on secure pages. `http://localhost:5173` counts as secure; opening the app via an IP address such as `http://192.168.x.x:5173` does not.
 - The preview is not mirrored: it shows the board as the camera sees it.
-
-### Lighting and camera tips
-
-- Fix the camera on a stand, books or a tripod, facing the board from the front at about the height of the middle row. Do not hold it.
-- Keep the whole grid in view, with a little margin, and fill as much of the picture as you can.
-- Light the board evenly from the front or from above. Avoid a window behind the board (the board becomes a silhouette) and a single lamp to one side (glare). Turn off flickering lights if the status keeps saying **View blocked**.
-- Put a plain, light background behind the board: empty holes then read as empty.
-- Drop pieces from above and take your hand away. The move is recorded about half a second after the hand clears.
 
 ### Running without hardware
 
@@ -308,15 +303,6 @@ If the board goes back to matching the game (for example, a wrongly dropped piec
   ```
 
   Then choose **Track live → Use camera**, take a still and click the corners. If the first moves are played before you press **Start tracking**, the tracker sees pieces already on the board and offers **Start from this position**. The fake camera loops when the file ends, so the board empties and the tracker reports it as out of sync.
-
-### Known limits of tracking
-
-- **No real camera was tested.** Tracking was verified on generated recordings and on a fake webcam that plays generated frames. Real webcams add motion blur, auto-exposure, compression and changing light.
-- **A still hand can still fool it in theory.** A hand of almost exactly a piece's colour, held still for half a second over exactly the next hole of the player to move, would be recorded as a move. The 80% rule, the legal-drop rule and the stability rule make this unlikely, not impossible. If it happens, resync.
-- **No undo while tracking.** Taking a piece back out of the board shows up as out of sync. Resync from the new position.
-- **The camera must not move.** There is no automatic re-alignment; recalibrate instead. A long **View blocked** suggests it after 3 seconds.
-- **Speed.** Reading a 960 × 540 frame took about 8 ms in the backend on a laptop CPU, plus the time to send it from the browser. A camera is sampled at up to 5 frames per second.
-- **One tracking session** per backend. Starting again replaces it.
 
 ## Replay and review
 
@@ -359,6 +345,8 @@ The **Review** section under the move list checks every move of the game:
 - It suggests a **safe alternative**: a winning move if there was one, otherwise the safe column nearest the centre. It says whether that move blocks the threat, and lists the other safe columns.
 - **Show the position before move N** jumps there, so the coach can analyse it.
 - Later moves with the same mistake are listed below, and every flagged move is marked **allowed a win** in the move list.
+
+<img src="docs/images/review-card.png" width="381" alt="The review card for the review example: first flagged move, move 7, Red played column 7; Yellow could win at once in column 6 and missed it; column 6 would have blocked">
 
 Its limits: only one move ahead is checked, so mistakes that lose more slowly are not flagged. When every move would have lost at once, as against two threats, nothing is flagged, because the real mistake came earlier. Each segment of a tracked game is reviewed on its own, because the moves between segments are unknown.
 
@@ -410,66 +398,255 @@ A file holds the game as recorded: each segment's start position, the moves and 
 
 Only `format`, `version`, `segments`, each segment's `start.board` and `moves` list (which may be empty), and each move's `column` are required, so a hand-written file can be short.
 
-## Synthetic fixtures
+## Camera calibration guide
 
-The automated vision tests and the **Use synthetic sample photo** button use images **drawn by the program**, not photographs. `backend/connect_four_vision/synthetic.py` renders a board with simple shapes: a blue frame, holes with shadowed rims, and shaded pieces with a ridge and a highlight. It then warps the board into a larger "photo":
+Tracking reads every frame through one fixed calibration: the four corner-hole positions you click. Good placement and a careful calibration matter more than anything else.
 
-- **Views:** `front`, `turned` (camera to the left), `low` (camera below), `rotated` (tilted about 7°) and `far` (small in the frame).
-- **Lighting:** `even`, `dim`, `bright`, `warm`, `cool` and `side` (brightness falling across the photo), plus pixel noise.
-- **Glare:** optional bright reflections on chosen pieces.
-- **Recordings** (`FrameSequence`): a game played move by move at 5 frames per second. Every move has a hand reaching in over the column (light, medium and dark skin tones, with a sleeve) and the piece in mid-fall behind the hand. There are also repeated frames, an exposure dip, a glare flash and a hand resting on the board for 1.6 seconds. The **demo recording** is one of these, saved as a VP8 WebM file, which browsers can play.
+### 1. Place the camera
 
-Every image is reproducible: the same arguments and seed always give the same pixels. No image or video files are stored in the repository; the sample photo and the demo recording are made when requested.
+- **Fix the camera** on a stand, a pile of books or a tripod. Do not hold it: the calibration assumes that neither the camera nor the board moves.
+- **Face the board from the front**, at about the height of the middle row. A camera off to one side works (the demo recording is filmed from the left), but a steep angle shows the inside walls of the holes, which can be misread.
+- **Keep the whole grid in view**, with a little margin, and fill as much of the picture as you can.
 
-Measured on synthetic photos only:
+### 2. Light it
 
-| Check | Result |
-| --- | --- |
-| 4 positions × 5 views × 6 lightings (120 photos), each read with exact clicks and with clicks up to 0.12 of the hole spacing off (10,080 hole readings) | 0 misread, 0 uncertain |
-| Glare on each piece of a 17-piece position, in 3 views (51 cases) | all 51 flagged uncertain, none misread |
-| All four clicks moved inward by 0.25–0.35 of the hole spacing | some holes flagged "Check the corner clicks", none misread |
-| The demo sample photo | 1 uncertain hole (the glare on the yellow piece in column 2); everything else correct |
-| The demo recording, decoded from its WebM file and tracked (132 frames, 13 moves) | all 13 moves recorded exactly once, in order, and the win detected |
-| The demo game in 9 more view and lighting combinations | all 13 moves exactly once every time, with 4 repeated frames skipped in each |
-| Dark hands in dim light, a red sleeve, a yellow sleeve (6-move game each) | no extra or missing moves |
-| The camera off while 3 moves are played | reported as "3 new pieces appeared at once"; nothing guessed; after a resync, the next moves go into segment 2 |
-| In Edge: the demo recording, and a fake webcam playing generated frames, with a pause that misses 2 moves | moves exactly once; the missed moves are reported; the resync works |
-| In Edge: the demo game played in real time through a fake webcam (the Y4M file from [Running without hardware](#running-without-hardware)) | all 13 moves exactly once, then game over |
+- Light the board evenly from the front or from above. Avoid a window behind the board (the board becomes a silhouette) and a single lamp to one side (glare).
+- Put a plain, light background behind the board: empty holes then read as empty. A red, yellow or blue wall, or coloured objects seen through the holes, will confuse the reader.
+- Turn off flickering lights if the status keeps saying **View blocked**.
 
-Synthetic photos are cleaner than real ones: no lens distortion, no motion blur, perfectly uniform pieces, and no reflections from the plastic frame. **Good results here do not show that real photos will work.**
+### 3. Click the corners
 
-## Testing with your own photo
+1. **Track live → Use camera → Take a still** (for a recording, pick a frame with the slider where the board is clearly visible).
+2. Click the **centres** of the corner holes, clockwise as the board stands: **top-left, top-right, bottom-right, bottom-left**. Use the holes, not the corners of the plastic frame. See the diagram under [Import a photo](#2-click-the-four-corner-holes-in-order).
+3. A dot appears on every hole, coloured by what it reads: white empty, red, yellow, or orange for unclear. **Every dot must sit inside its hole.** If a row of dots drifts, drag the nearest corner marker (or select it with Tab and use the arrow keys).
+4. Press **Start tracking**. With an empty board, expect **Tracking: Watching for Red's move.**
 
-No photos of a physical board were available while building this iteration, so it has not been checked on one. To try your own:
+In synthetic tests, clicks up to about a fifth of the hole spacing off still read every hole correctly. Further off, holes are flagged unclear ("Check the corner clicks") rather than misread.
 
-1. Stand the board on a table in **even light**: daylight from a window behind you, or a ceiling light, rather than a single lamp to one side. Put something plain and light behind the board, such as a wall or a sheet of paper, so empty holes show a light colour.
-2. Photograph it from in front, at roughly the height of the middle row, with the **whole grid in the frame**. Turn the flash off: it causes glare.
-3. Copy the photo to the computer as **JPEG** or PNG and choose **Upload photo…**.
-4. Click the four corner-hole centres in order. Check that the dots on the photo sit inside their holes, and drag a marker if a row of dots drifts.
-5. Compare the editor with the photo, hole by hole. Note any hole that was **wrong**, not just uncertain: point at it and write down its reason and colour shares.
-6. Correct the holes, check that validation agrees, accept, and play on.
+### 4. Check it before a real game
 
-If holes are read wrongly, the colour shares shown on hover usually say why. Typical causes are low saturation in dim or coloured light, or a background that is red or yellow. Please report what you find; it will help tune the thresholds in `vision.py`.
+Drop one piece and take your hand away: it should appear in the move list about half a second later. Then hold your hand in front of the board: expect **View blocked**, and nothing recorded. The full checklist is in [Testing with a real camera](#testing-with-a-real-camera).
 
-## Testing with a real camera
+### When to recalibrate
 
-No real webcam and board were available while building tracking. To try yours:
+Press **Recalibrate** (the game so far is kept) when:
 
-1. Set up the board and camera as in [Lighting and camera tips](#lighting-and-camera-tips). Check that **Import photo** reads a still of the board correctly first. Tracking uses the same reader, with a stricter threshold for pieces.
-2. **Track live → Use camera → Take a still**, click the corners, check that the dots sit in the holes, and press **Start tracking**. Expect **Tracking: Watching for Red's move.**
-3. Play a few moves normally. Each should appear in the move list about half a second after your hand leaves the board.
-4. Hold your hand in front of the board for a few seconds. Expect **View blocked** or **Out of sync**, and nothing recorded. Take it away, and tracking resumes.
-5. Press **Pause**, play two moves, press **Resume**. Expect **Out of sync: 2 new pieces appeared at once**. Then **Resync…** → **Resync from this position**.
-6. Note anything recorded wrongly or missed, with the lighting and camera you used. You can also record the session with your phone and analyse the file with **Upload recording…**.
+- the camera or the board moved: everything reads as unclear, and a long **View blocked** suggests recalibrating after 3 seconds;
+- the camera changed resolution: "This frame is 640×480, but the calibration was made on…";
+- the light changed a lot, for example a lamp switched on.
+
+There is no automatic re-alignment: a moved camera is never corrected silently.
+
+## Coach algorithm and limitations
+
+The coach lives in `backend/connect_four_vision/coach.py`. It reuses the engine's board checks but searches on its own fast bitboard.
+
+### How the search works
+
+1. **Quick checks** run first, with no time limit: immediate wins, immediate blocks, and moves that hand the opponent an immediate win. They always produce a usable ranking, even with a think time of 0.
+2. **Negamax with alpha-beta pruning** then searches each legal column with a full window, so every column gets an exact score at that depth, not just the best one. A transposition table remembers positions it has already searched. Moves are tried **centre-first**.
+3. **Iterative deepening** searches to depth 1, then 2, and so on until the think time runs out. Only the last depth that finished is used.
+4. Positions at the depth limit get a **heuristic**: open three-in-a-row threats, plus how many possible lines of four pass through each piece. A win always scores higher than any heuristic value, so proven results and estimates never mix up.
+
+The search runs in a separate worker process. Pure-Python search would otherwise hold Python's GIL and slow every other request; measured on a Windows laptop, a move took about 230 ms during a search instead of 16 ms. When the board changes, the UI cancels the request it no longer needs and ignores any answer for an old board. The backend stops a superseded search within milliseconds.
+
+### Limits
+
+- **Search depth.** With the default 1 s think time, expect roughly 9–13 moves ahead in the middlegame on a laptop CPU. That was measured with Python 3.13 on Windows, which searches about 65,000 positions per second. Connect Four games last up to 42 moves, so the coach does not play perfectly from the opening: early on, most columns are **Estimates**. Near the end of a game, the search often proves every result.
+- **The heuristic is simple.** It knows nothing about deeper Connect Four strategy such as odd and even threats. Treat close estimates (a few points apart) as roughly equal.
+- **One analysis at a time.** A new request stops the previous one, even from another browser tab.
+- **Side to move.** It comes from the piece counts. When both colours have the same number of pieces (possible after a photo import), the UI sends the player you chose when you accepted the photo.
+
+## Architecture
+
+Two local processes: a **React + TypeScript** frontend that you open in the browser, and a **FastAPI** backend in Python that holds the game and does all the rules, vision and search work. Nothing leaves the computer.
+
+```mermaid
+flowchart LR
+    subgraph browser["Browser: React + TypeScript (frontend/src)"]
+        ui["Play, Import photo and Track live tabs"]
+        media["Webcam, video file or photo"]
+    end
+    subgraph backend["FastAPI backend on port 8000 (backend/connect_four_vision)"]
+        api["api.py: one game record, replay cursor, exploration"]
+        engine["engine.py: rules"]
+        coach["coach.py: search, in a worker process"]
+        vision["vision.py: read the 42 holes"]
+        tracking["tracking.py + tracker.py: frames to moves"]
+        record["record.py: game records and JSON files"]
+        review["review.py: post-game review"]
+    end
+    media --> ui
+    ui -- "JSON over HTTP, /api/* through the Vite proxy" --> api
+    api --> engine
+    api --> coach
+    api --> vision
+    api --> tracking
+    api --> record
+    api --> review
+    tracking --> vision
+    coach --> engine
+    tracking --> engine
+    record --> engine
+    review --> engine
+```
+
+The **engine** owns the rules (legal moves, gravity, turns, wins, draws, undo, position checks) and knows nothing about HTTP or React. Everything else reuses it: the coach, the photo import, the tracker, the records and the review. The vision module only labels holes; the engine decides whether a position is legal, and the tracker decides whether a change is a move.
+
+**From a camera frame to a move:**
+
+1. The browser draws the current video frame on a canvas (at most 5 per second for a camera) and posts it as a JPEG with its time to `/api/track/frame`.
+2. `tracking.py` passes the frame and the fixed calibration to `vision.py`, which straightens the board and labels each of the 42 holes: empty, red, yellow or unclear.
+3. `tracker.py` compares the labels with the game so far. It records a move only after 3 agreeing frames over at least 0.4 s show exactly one legal drop, which the engine then plays. Anything else is "View blocked" or "Out of sync".
+4. **Replay in Play tab** turns the tracker's segments into a game record (`record.py`). The review (`review.py`) checks it, and the coach analyses whichever position is on show.
+
+### Project layout
+
+```text
+.github/workflows/ci.yml   CI: backend tests on Windows and Linux, frontend build
+backend/
+  connect_four_vision/
+    engine.py       Rules engine: board, gravity, turns, wins, draws, undo, position checks. No web or UI imports.
+    coach.py        Coach search: quick checks, alpha-beta, iterative deepening, explanations.
+    coach_service.py  Runs the coach in a worker process; newer requests cancel older ones.
+    vision.py       Photo reading: corner checks, perspective rectification, cell sampling and classification.
+    tracker.py      Turns per-frame hole labels into moves: stability, one legal drop, segments, resync.
+    tracking.py     A tracking session: fixed calibration + reading each frame + the tracker.
+    record.py       Game records (segments of timed moves), the replay timeline and the JSON file format.
+    review.py       Post-game review: moves that allowed an immediate win while a safe move existed.
+    synthetic.py    Draws SYNTHETIC photos and recordings (hands, falling pieces, flicker) for tests and demos.
+    examples.py     Built-in demo move sequences.
+    api.py          FastAPI app holding one game record with a replay cursor and an exploration;
+                    a thin layer over the engine, coach, vision, tracking and review.
+  tests/            pytest suite for the engine, the coach, photo reading, tracking, records, the review and the API
+  requirements.txt  Pinned Python dependencies
+  pyproject.toml    pytest settings, including the "synthetic" marker
+docs/images/        The screenshots and the GIF in this README, taken from the running app
+frontend/
+  src/
+    App.tsx         Page layout, tabs, actions, keyboard shortcuts
+    api.ts          Calls to the backend
+    photo.ts        Opens a photo in the browser: upright, scaled down, re-encoded as JPEG
+    frames.ts       Captures video frames, seeks recordings, formats times
+    useCoach.ts     Requests analyses; aborts and ignores stale ones
+    components/     Board, GameStatus, MoveList, CoachPanel, ReplayBar, ReplayVideo, ReviewPanel,
+                    PhotoImport, CornerPicker, RectifiedView, BoardEditor, PositionReview,
+                    TrackView
+  vite.config.ts    Dev server; forwards /api/* to the backend on 127.0.0.1:8000
+```
+
+### Conventions
+
+- **Columns** are 0–6 in the engine and the API and are shown as 1–7 in the UI and in game files. Error messages meant for people already use 1–7, for example "Column 1 is full."
+- **Rows** are numbered top-down in the code and the API: row 0 is the top row and row 5 the bottom, the same way a photo of the board is read. The UI counts rows from the bottom ("Column 2, row 1" is the bottom hole of column 2).
+- **Red** moves first in a new game. A position from a photo may have been reached with either player starting.
+- **Photo coordinates** are pixels from the top-left corner of the (upright, scaled-down) photo.
+
+### API
+
+Every `/api/game...` endpoint (except export) returns the full state. The game fields describe the **position on show**: board, moves, current player, status, winner, winning cells and legal columns, plus `origin` (`new`, `example`, `coach_example`, `review_example`, `photo` or `tracked`), `start_board` (the board before the first listed move) and `first_move_number`. Then come:
+
+- `record`: the whole game, with segments, timed moves, whether it is editable, and the video name;
+- `timeline`: every position in order;
+- `cursor`: the timeline index on show;
+- `exploration`: the tried moves, or `null`;
+- `can_undo`;
+- `review`: the flagged moves.
+
+| Method | Path | Body | Effect |
+| --- | --- | --- | --- |
+| GET | `/api/game` | | Current state |
+| POST | `/api/game/moves` | `{"column": 0-6}` | Drop the current player's piece: extends a digital game at its end, otherwise explores |
+| POST | `/api/game/undo` | | Take back a tried move, or the last move of a digital game |
+| POST | `/api/game/goto` | `{"index": 7}` | Show another position of the game (drops any exploration) |
+| POST | `/api/game/stop-exploring` | | Back to the recorded position |
+| POST | `/api/game/new` | | Empty board |
+| POST | `/api/game/example` | | Load the example opening |
+| POST | `/api/game/coach-example` | | Load the coach example (Red must block) |
+| POST | `/api/game/review-example` | | Load the review sample game |
+| POST | `/api/game/from-tracking` | `{"video": {"name": "game.webm", "synthetic": false}}` | Replace the game with the tracked one (all segments and times) |
+| GET | `/api/game/export` | | The game as a version-1 game file (JSON download) |
+| POST | `/api/game/import` | `{"record": {...game file...}, "name": "game.json"}` | Load a game file, checking every move |
+| POST | `/api/game/position` | `{"board": [[...]], "to_move": null, "origin": "photo"}` | Start a game from a position (origin `photo` or `tracked`) |
+| POST | `/api/coach` | `{"board": [[...]], "to_move": null, "time_budget_ms": 1000}` | Rank every legal column of the given board; does not change the game |
+| POST | `/api/position/check` | `{"board": [[...]], "to_move": null}` | List rule problems, whose turn it is and the status; changes nothing |
+| POST | `/api/vision/read` | `{"image": "data:image/jpeg;base64,...", "corners": [[x, y], ...]}` | Read a photo: the straightened view as a JPEG, and a label, colour shares, sample point and reason for each of the 42 holes |
+| GET | `/api/vision/sample-photo` | | The synthetic sample photo (JPEG) |
+| GET | `/api/track` | | The tracking state (status `idle` before it starts) |
+| POST | `/api/track/start` | `{"corners": [[x, y], ...], "width": 960, "height": 540, "source": "camera"}` | Start tracking with fixed calibration; replaces any earlier session |
+| POST | `/api/track/frame` | `{"image": "data:image/jpeg;base64,...", "time": 12.4}` | Read one frame (at the calibrated size) and update the tracker |
+| POST | `/api/track/calibrate` | `{"corners": [...], "width": 960, "height": 540}` | New corners; the game so far is kept |
+| POST | `/api/track/pause`, `/api/track/resume` | | Ignore frames, or start watching again |
+| POST | `/api/track/resync` | `{"board": [[...]], "to_move": null}` | Start a new history segment from a confirmed position |
+| GET | `/api/track/demo-video` | | The synthetic demo recording (WebM) |
+| GET | `/api/health` | | Liveness check |
+
+Boards are rows top-down, with `null` for empty and `"red"`/`"yellow"` for pieces. `to_move` is optional. It matters only when both colours have the same number of pieces; otherwise the counts decide, and a conflicting `to_move` is reported as a problem. `corners` are the centres of the top-left, top-right, bottom-right and bottom-left holes, in photo pixels.
+
+Every `/api/track...` endpoint returns the tracking state: status, message, the current segment's game, all segments with timestamped moves, the latest frame's labels, the latest steady reading (for a resync) and the calibration with every sample point. The coach, position-check and photo-reading endpoints are stateless. A move the rules forbid, such as a full column, a finished game or nothing to undo, returns **409** with a readable `detail`. So does asking the coach about a finished game. A malformed request returns **422**, as do an impossible board (floating piece, wrong piece counts), an unreadable image, bad corners and a frame of the wrong size. Tracking calls before **start** return **409**, as does a resync to the position already recorded. Undo away from the end of a game, Undo of a tracked game and replaying a game before anything was tracked return **409**; a position that does not exist and a bad game file return **422**. Requests over 32 MB return **413**. Interactive docs are at http://127.0.0.1:8000/docs while the backend runs.
 
 ## Running the tests
 
+From the repository root:
+
 ```powershell
+# Everything (278 tests): about 1 minute on Linux, 3 on a Windows laptop
 .\.venv\Scripts\python.exe -m pytest backend
+
+# Only the 73 tests that read computer-generated photos and recordings
+.\.venv\Scripts\python.exe -m pytest backend -m synthetic
+
+# The other 205: rules, coach, tracker logic, records, review and API
+.\.venv\Scripts\python.exe -m pytest backend -m "not synthetic"
+
+# Type-check and build the frontend into frontend/dist/
 npm --prefix frontend run build
 ```
 
-The pytest suite covers the rules engine, the coach, photo reading, live tracking, game records and files, the review and the API. It takes about a minute, mostly to make the demo recording once.
+No test needs a camera, a board, a browser or the network. Most of the time goes into drawing the synthetic photos and making the demo recording once.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request; the results are in the repository's **Actions** tab.
+
+| Job | Runs on | Steps |
+| --- | --- | --- |
+| Backend tests | Windows, Python 3.13 | `pip install -r backend/requirements.txt`, then `pytest backend` |
+| Backend tests | Ubuntu, Python 3.12 (the oldest supported) and 3.14 | the same |
+| Frontend build | Ubuntu, Node 22 | `npm ci`, then `npm run build` (type check and bundle) |
+
+### Test results
+
+Last full run: 11 and 12 December 2026, on fresh copies of the repository. On a Windows 11 laptop (Python 3.13, Node 22.19) the copy was set up with the commands in [Windows quick start](#windows-quick-start). On Linux (Python 3.12 and 3.14, Node 22.24) it was set up with the same steps as [CI](#continuous-integration). Together, these runs repeat every CI job locally.
+
+**Automated tests on synthetic fixtures** (`pytest -m synthetic`, computer-generated photos and recordings only):
+
+| Area | Tests | Result |
+| --- | --- | --- |
+| Photo reading (`test_vision.py`) | 58 | all pass |
+| Tracking end to end, from frames to moves (`test_tracking.py`) | 8 | all pass |
+| API: sample photo to coach, tracking through the API, the demo video (in `test_api.py`) | 7 | all pass |
+
+What these measured is listed under [Synthetic fixtures](#synthetic-fixtures), for example the 13 moves of the demo recording recorded exactly once, in order, in 10 view and lighting combinations.
+
+**Automated tests without images** (`pytest -m "not synthetic"`):
+
+| Area | Tests | Result |
+| --- | --- | --- |
+| Rules engine | 47 | all pass |
+| Coach | 44 | all pass |
+| Tracker logic, fed hole labels directly | 27 | all pass |
+| Game records and JSON files | 35 | all pass |
+| Review | 7 | all pass |
+| API (game, replay, files, coach, positions, tracking errors) | 45 | all pass |
+
+**Frontend build:** passes on Windows and Linux (TypeScript type check and Vite build).
+
+**In the browser (Edge on Windows):** the [60-second demo](#60-second-demo), the walkthrough of every tab, and the camera path with a fake webcam (see [Running without hardware](#running-without-hardware)) were all run against the real app. These runs used synthetic input only.
+
+**Physical board: no checks yet.** No photo of a real board, no real webcam and no phone video has been tried. Until someone runs the [Physical-board checks](#physical-board-checks), treat photo reading and tracking as working on synthetic input only.
+
+### What the tests cover
 
 **Engine**
 
@@ -555,92 +732,102 @@ The pytest suite covers the rules engine, the coach, photo reading, live trackin
 - game requests staying fast while the coach thinks
 - requests over the 32 MB size limit being refused
 
-The frontend build type-checks the TypeScript and produces `frontend/dist/`.
+## Synthetic fixtures
 
-## Project layout
+The automated vision tests, the **Use synthetic sample photo** button and the demo recording use images **drawn by the program**, not photographs. `backend/connect_four_vision/synthetic.py` renders a board with simple shapes: a blue frame, holes with shadowed rims, and shaded pieces with a ridge and a highlight. It then warps the board into a larger "photo":
 
-```text
-backend/
-  connect_four_vision/
-    engine.py       Rules engine: board, gravity, turns, wins, draws, undo, position checks. No web or UI imports.
-    coach.py        Coach search: quick checks, alpha-beta, iterative deepening, explanations.
-    coach_service.py  Runs the coach in a worker process; newer requests cancel older ones.
-    vision.py       Photo reading: corner checks, perspective rectification, cell sampling and classification.
-    tracker.py      Turns per-frame hole labels into moves: stability, one legal drop, segments, resync.
-    tracking.py     A tracking session: fixed calibration + reading each frame + the tracker.
-    record.py       Game records (segments of timed moves), the replay timeline and the JSON file format.
-    review.py       Post-game review: moves that allowed an immediate win while a safe move existed.
-    synthetic.py    Draws SYNTHETIC photos and recordings (hands, falling pieces, flicker) for tests and demos.
-    examples.py     Built-in demo move sequences.
-    api.py          FastAPI app holding one game record with a replay cursor and an exploration;
-                    a thin layer over the engine, coach, vision, tracking and review.
-  tests/            pytest suite for the engine, the coach, photo reading, tracking, records, the review and the API
-  requirements.txt  Pinned Python dependencies
-  pyproject.toml    pytest settings
-frontend/
-  src/
-    App.tsx         Page layout, tabs, actions, keyboard shortcuts
-    api.ts          Calls to the backend
-    photo.ts        Opens a photo in the browser: upright, scaled down, re-encoded as JPEG
-    frames.ts       Captures video frames, seeks recordings, formats times
-    useCoach.ts     Requests analyses; aborts and ignores stale ones
-    components/     Board, GameStatus, MoveList, CoachPanel, ReplayBar, ReplayVideo, ReviewPanel,
-                    PhotoImport, CornerPicker, RectifiedView, BoardEditor, PositionReview,
-                    TrackView
-  vite.config.ts    Dev server; forwards /api/* to the backend on 127.0.0.1:8000
-```
+- **Views:** `front`, `turned` (camera to the left), `low` (camera below), `rotated` (tilted about 7°) and `far` (small in the frame).
+- **Lighting:** `even`, `dim`, `bright`, `warm`, `cool` and `side` (brightness falling across the photo), plus pixel noise.
+- **Glare:** optional bright reflections on chosen pieces.
+- **Recordings** (`FrameSequence`): a game played move by move at 5 frames per second. Every move has a hand reaching in over the column (light, medium and dark skin tones, with a sleeve) and the piece in mid-fall behind the hand. There are also repeated frames, an exposure dip, a glare flash and a hand resting on the board for 1.6 seconds. The **demo recording** is one of these, saved as a VP8 WebM file, which browsers can play.
 
-The engine knows nothing about HTTP or React. The coach, the photo import, the tracker, the records and the review reuse it for legal moves, gravity, turns and outcomes. The vision module only labels holes; the engine decides whether a position is legal, and the tracker decides whether a change is a move.
+Every image is reproducible: the same arguments and seed always give the same pixels. The repository stores no test images or videos; the sample photo and the demo recording are made when requested. (The only image files are the README screenshots in `docs/images/`.)
 
-### Conventions
+Measured on synthetic photos only:
 
-- **Columns** are 0–6 in the engine and the API and are shown as 1–7 in the UI and in game files. Error messages meant for people already use 1–7, for example "Column 1 is full."
-- **Rows** are numbered top-down in the code and the API: row 0 is the top row and row 5 the bottom, the same way a photo of the board is read. The UI counts rows from the bottom ("Column 2, row 1" is the bottom hole of column 2).
-- **Red** moves first in a new game. A position from a photo may have been reached with either player starting.
-- **Photo coordinates** are pixels from the top-left corner of the (upright, scaled-down) photo.
+| Check | Result |
+| --- | --- |
+| 4 positions × 5 views × 6 lightings (120 photos), each read with exact clicks and with clicks up to 0.12 of the hole spacing off (10,080 hole readings) | 0 misread, 0 uncertain |
+| Glare on each piece of a 17-piece position, in 3 views (51 cases) | all 51 flagged uncertain, none misread |
+| All four clicks moved inward by 0.25–0.35 of the hole spacing | some holes flagged "Check the corner clicks", none misread |
+| The demo sample photo | 1 uncertain hole (the glare on the yellow piece in column 2); everything else correct |
+| The demo recording, decoded from its WebM file and tracked (132 frames, 13 moves) | all 13 moves recorded exactly once, in order, and the win detected |
+| The demo game in 9 more view and lighting combinations | all 13 moves exactly once every time, with 4 repeated frames skipped in each |
+| Dark hands in dim light, a red sleeve, a yellow sleeve (6-move game each) | no extra or missing moves |
+| The camera off while 3 moves are played | reported as "3 new pieces appeared at once"; nothing guessed; after a resync, the next moves go into segment 2 |
+| In Edge: the demo recording, and a fake webcam playing generated frames, with a pause that misses 2 moves | moves exactly once; the missed moves are reported; the resync works |
+| In Edge: the demo game played in real time through a fake webcam (the Y4M file from [Running without hardware](#running-without-hardware)) | all 13 moves exactly once, then game over |
 
-## API
+Synthetic photos are cleaner than real ones: no lens distortion, no motion blur, perfectly uniform pieces, and no reflections from the plastic frame. **Good results here do not show that real photos will work.**
 
-Every `/api/game...` endpoint (except export) returns the full state. The game fields describe the **position on show**: board, moves, current player, status, winner, winning cells and legal columns, plus `origin` (`new`, `example`, `coach_example`, `review_example`, `photo` or `tracked`), `start_board` (the board before the first listed move) and `first_move_number`. Then come:
+## Physical-board checks
 
-- `record`: the whole game, with segments, timed moves, whether it is editable, and the video name;
-- `timeline`: every position in order;
-- `cursor`: the timeline index on show;
-- `exploration`: the tried moves, or `null`;
-- `can_undo`;
-- `review`: the flagged moves.
+None of these has been run yet: no physical board, real webcam or phone video was available while building the app. They are the next thing to try, and the results belong in [Test results](#test-results).
 
-| Method | Path | Body | Effect |
-| --- | --- | --- | --- |
-| GET | `/api/game` | | Current state |
-| POST | `/api/game/moves` | `{"column": 0-6}` | Drop the current player's piece: extends a digital game at its end, otherwise explores |
-| POST | `/api/game/undo` | | Take back a tried move, or the last move of a digital game |
-| POST | `/api/game/goto` | `{"index": 7}` | Show another position of the game (drops any exploration) |
-| POST | `/api/game/stop-exploring` | | Back to the recorded position |
-| POST | `/api/game/new` | | Empty board |
-| POST | `/api/game/example` | | Load the example opening |
-| POST | `/api/game/coach-example` | | Load the coach example (Red must block) |
-| POST | `/api/game/review-example` | | Load the review sample game |
-| POST | `/api/game/from-tracking` | `{"video": {"name": "game.webm", "synthetic": false}}` | Replace the game with the tracked one (all segments and times) |
-| GET | `/api/game/export` | | The game as a version-1 game file (JSON download) |
-| POST | `/api/game/import` | `{"record": {...game file...}, "name": "game.json"}` | Load a game file, checking every move |
-| POST | `/api/game/position` | `{"board": [[...]], "to_move": null, "origin": "photo"}` | Start a game from a position (origin `photo` or `tracked`) |
-| POST | `/api/coach` | `{"board": [[...]], "to_move": null, "time_budget_ms": 1000}` | Rank every legal column of the given board; does not change the game |
-| POST | `/api/position/check` | `{"board": [[...]], "to_move": null}` | List rule problems, whose turn it is and the status; changes nothing |
-| POST | `/api/vision/read` | `{"image": "data:image/jpeg;base64,...", "corners": [[x, y], ...]}` | Read a photo: the straightened view as a JPEG, and a label, colour shares, sample point and reason for each of the 42 holes |
-| GET | `/api/vision/sample-photo` | | The synthetic sample photo (JPEG) |
-| GET | `/api/track` | | The tracking state (status `idle` before it starts) |
-| POST | `/api/track/start` | `{"corners": [[x, y], ...], "width": 960, "height": 540, "source": "camera"}` | Start tracking with fixed calibration; replaces any earlier session |
-| POST | `/api/track/frame` | `{"image": "data:image/jpeg;base64,...", "time": 12.4}` | Read one frame (at the calibrated size) and update the tracker |
-| POST | `/api/track/calibrate` | `{"corners": [...], "width": 960, "height": 540}` | New corners; the game so far is kept |
-| POST | `/api/track/pause`, `/api/track/resume` | | Ignore frames, or start watching again |
-| POST | `/api/track/resync` | `{"board": [[...]], "to_move": null}` | Start a new history segment from a confirmed position |
-| GET | `/api/track/demo-video` | | The synthetic demo recording (WebM) |
-| GET | `/api/health` | | Liveness check |
+| Check | Status |
+| --- | --- |
+| A photo of a real board read correctly | not yet tested |
+| A real webcam tracking a real game | not yet tested |
+| A phone video of a game analysed with **Upload recording…** | not yet tested |
 
-Boards are rows top-down, with `null` for empty and `"red"`/`"yellow"` for pieces. `to_move` is optional. It matters only when both colours have the same number of pieces; otherwise the counts decide, and a conflicting `to_move` is reported as a problem. `corners` are the centres of the top-left, top-right, bottom-right and bottom-left holes, in photo pixels.
+### Testing with your own photo
 
-Every `/api/track...` endpoint returns the tracking state: status, message, the current segment's game, all segments with timestamped moves, the latest frame's labels, the latest steady reading (for a resync) and the calibration with every sample point. The coach, position-check and photo-reading endpoints are stateless. A move the rules forbid, such as a full column, a finished game or nothing to undo, returns **409** with a readable `detail`. So does asking the coach about a finished game. A malformed request returns **422**, as do an impossible board (floating piece, wrong piece counts), an unreadable image, bad corners and a frame of the wrong size. Tracking calls before **start** return **409**, as does a resync to the position already recorded. Undo away from the end of a game, Undo of a tracked game and replaying a game before anything was tracked return **409**; a position that does not exist and a bad game file return **422**. Requests over 32 MB return **413**. Interactive docs are at http://127.0.0.1:8000/docs while the backend runs.
+1. Stand the board on a table in **even light**: daylight from a window behind you, or a ceiling light, rather than a single lamp to one side. Put something plain and light behind the board, such as a wall or a sheet of paper, so empty holes show a light colour.
+2. Photograph it from in front, at roughly the height of the middle row, with the **whole grid in the frame**. Turn the flash off: it causes glare.
+3. Copy the photo to the computer as **JPEG** or PNG and choose **Upload photo…**.
+4. Click the four corner-hole centres in order. Check that the dots on the photo sit inside their holes, and drag a marker if a row of dots drifts.
+5. Compare the editor with the photo, hole by hole. Note any hole that was **wrong**, not just uncertain: point at it and write down its reason and colour shares.
+6. Correct the holes, check that validation agrees, accept, and play on.
+
+If holes are read wrongly, the colour shares shown on hover usually say why. Typical causes are low saturation in dim or coloured light, or a background that is red or yellow. Please report what you find; it will help tune the thresholds in `vision.py`.
+
+### Testing with a real camera
+
+1. Set up the board and camera as in the [Camera calibration guide](#camera-calibration-guide). Check that **Import photo** reads a still of the board correctly first. Tracking uses the same reader, with a stricter threshold for pieces.
+2. **Track live → Use camera → Take a still**, click the corners, check that the dots sit in the holes, and press **Start tracking**. Expect **Tracking: Watching for Red's move.**
+3. Play a few moves normally. Each should appear in the move list about half a second after your hand leaves the board.
+4. Hold your hand in front of the board for a few seconds. Expect **View blocked** or **Out of sync**, and nothing recorded. Take it away, and tracking resumes.
+5. Press **Pause**, play two moves, press **Resume**. Expect **Out of sync: 2 new pieces appeared at once**. Then **Resync…** → **Resync from this position**.
+6. Note anything recorded wrongly or missed, with the lighting and camera you used. You can also record the session with your phone and analyse the file with **Upload recording…**.
+
+## Known failure cases
+
+Known ways the app fails or misleads, and what to do about each. Most come from testing on synthetic input; real boards and cameras will add more.
+
+**Reading photos and frames**
+
+- **Untested on real input.** Everything was verified on synthetic photos and recordings only (see [Test results](#test-results)).
+- **Board colours are assumed:** a blue frame, red and yellow pieces, and a plain background behind the empty holes that is not red, yellow or blue. A board in other colours, a red or yellow wall behind the board, or coloured objects seen through empty holes will confuse it.
+- **Coloured light.** Strong coloured light can push colours across the hue limits. In synthetic tests, a strong warm tint (blue channel at 60%) made every empty hole read as yellow; validation then refused the board because of impossible piece counts. A heavy washed-out haze made some pieces read as empty.
+- **Glare** is caught only when some piece colour still shows at the edge of the hole. A reflection covering a whole piece reads as empty.
+- **Corner clicks** within about a fifth of the hole spacing read correctly. Further off, holes are flagged uncertain ("Check the corner clicks") rather than misread.
+- **Steep angles.** The perspective transform assumes a flat grid. A very oblique view also shows the inside walls of the holes, which may be misread.
+
+**Tracking**
+
+- **The camera must not move.** There is no automatic re-alignment; a moved camera or board shows as **View blocked**. Recalibrate.
+- **A still hand can still fool it, in theory.** A hand of almost exactly a piece's colour, held still for half a second over exactly the next hole of the player to move, would be recorded as a move. The 80% rule, the legal-drop rule and the stability rule make this unlikely, not impossible. If it happens, resync.
+- **Missed moves lose their order.** If the camera misses several moves (paused, blocked or switched tab), the tracker stops at **Out of sync** and a resync starts a new segment. The order of the missed moves is unknown and is never guessed, so the review cannot check them.
+- **No undo while tracking.** Taking a piece back out of the board shows up as out of sync. Resync from the new position.
+- **Speed.** Reading a 960 × 540 frame took about 8 ms in the backend on a laptop CPU, plus the time to send it from the browser. A camera is sampled at up to 5 frames per second, so a move is recorded about half a second after the hand clears.
+- **The fake webcam loops.** When the Y4M file ends the board empties, and the tracker reports it as out of sync.
+
+**Video**
+
+- **Phone videos in HEVC/H.265** (often `.mov`) do not play in Edge or Chrome without extra codecs. Use MP4 (H.264) or WebM.
+- **Kept camera video lives in the tab's memory** (about 7.5 MB a minute). A long session uses a lot of memory, and reloading the page loses the video unless you used **Save video**.
+- **Game files do not contain the video**, only its name and the move times. Open the video again after importing.
+- **Cameras need a secure page:** `http://localhost:5173` works, an IP address such as `http://192.168.x.x:5173` does not.
+
+**Coach and review**
+
+- **The coach does not play perfectly from the opening**; with 1 s it looks about 9–13 moves ahead, and early columns are mostly **Estimates**. Estimates are heuristic scores, not probabilities.
+- **The review looks one move ahead only.** Slower losses, and positions where every move already lost (two threats at once), are not flagged.
+
+**One local user**
+
+- The backend holds **one game and one tracking session**, shared by every browser tab. A second tab sees and changes the same game, and a new coach request stops the previous one.
+- **The game is kept in memory.** Restarting the backend starts a new game: export it first.
 
 ## Troubleshooting
 
@@ -652,7 +839,7 @@ Every `/api/track...` endpoint returns the tracking state: status, message, the 
 | `Port 5173 is already in use` or `address already in use` for port 8000 | Another copy is already running. Close it, or stop the program that uses that port. |
 | `tsc` prints its help text, or "UNC paths are not supported" | The project is on a `\\wsl.localhost\...` path. Clone it into a normal Windows folder. |
 | Coach stays on "Analysing…" much longer than the think time | The backend starts a separate worker process for the coach. Check terminal 1 for errors, then restart the backend. |
-| `ModuleNotFoundError: No module named 'cv2'` or `'numpy'` | Run the `pip install -r backend\requirements.txt` line again; Iteration 3 added OpenCV and NumPy. |
+| `ModuleNotFoundError: No module named 'cv2'` or `'numpy'` | Run the `pip install -r backend\requirements.txt` line again. |
 | "This browser can't open that file" | Use a JPEG or PNG. Convert HEIC photos to JPEG first. |
 | "The corners go anticlockwise" | Click top-left, top-right, bottom-right, then bottom-left. Press **Reset corners** to start again. |
 | Many holes uncertain with "Check the corner clicks" | A corner marker is off its hole. Check that the dots on the photo sit inside the holes, and drag the markers. |
@@ -670,11 +857,13 @@ Every `/api/track...` endpoint returns the tracking state: status, message, the 
 
 ## Roadmap
 
-Each iteration is a usable app on its own.
+The app was built in six iterations, each a usable app on its own:
 
 1. **Playable digital board** ✅: two-player game, win and draw detection, undo, example.
 2. **Coach mode** ✅: rank every legal column for the side to move with an alpha-beta search, and explain only what the search can prove.
 3. **Read a photographed board** ✅: click the four corner holes, rectify the image, classify each hole, correct it, validate it and accept the position. Tested on synthetic photos only.
 4. **Track a live game or recorded video** ✅: fixed calibration, a move only after stable observations of one legal drop, resync segments, a generated demo recording. Tested on synthetic recordings and a fake webcam only.
 5. **Replay and review** ✅: step through any game with the board, move list and video in step; the coach on any position; explorations that keep the game; a review flagging the first move that allowed an immediate win; versioned JSON export and import.
-6. **GitHub-ready release**: screenshots, guides and CI.
+6. **GitHub-ready release** ✅: README with screenshots and guides, CI for the backend tests and the frontend build, the full test suite with synthetic and physical-board results reported separately.
+
+Next, outside the plan: run the [Physical-board checks](#physical-board-checks) with a real board and webcam, and tune the colour thresholds in `vision.py` with what they show.

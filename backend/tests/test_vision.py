@@ -15,6 +15,9 @@ from connect_four_vision import synthetic, vision
 from connect_four_vision.engine import COLUMNS, ROWS, ConnectFour, check_position
 from connect_four_vision.vision import CellLabel, VisionError
 
+# Every test here reads computer-generated images (see synthetic.py), never a real board.
+pytestmark = pytest.mark.synthetic
+
 # 17 moves, still in progress: a full bottom row, both colours in every row
 # used, and empty holes beside and above pieces.
 MIDGAME = ConnectFour.from_moves([0, 0, 5, 6, 3, 5, 6, 6, 5, 5, 0, 4, 3, 6, 6, 2, 1]).board

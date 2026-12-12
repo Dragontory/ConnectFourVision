@@ -15,6 +15,9 @@ from connect_four_vision.synthetic import FrameSequence
 from connect_four_vision.tracker import Tracker, TrackStatus
 
 
+# Every test here reads computer-generated images (see synthetic.py), never a real board.
+pytestmark = pytest.mark.synthetic
+
 def track(frames, corners, tracker: Tracker | None = None) -> Tracker:
     tracker = tracker or Tracker()
     for frame in frames:

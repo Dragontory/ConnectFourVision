@@ -3,4 +3,7 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra --strict-markers"
+markers = [
+    "synthetic: reads computer-generated photos or video frames (synthetic fixtures), not a real board",
+]

@@ -38,7 +38,9 @@ export function indexForTime(timeline: TimelineEntry[], time: number): number {
  */
 export function ReplayVideo({ video, timeline, cursor, exploring, onSelect }: ReplayVideoProps) {
   const ref = useRef<HTMLVideoElement>(null);
-  const seeking = useRef(false); // a seek this component started, not the person
+  // The time of a seek this component started (to show the cursor), until it lands. A seek the
+  // person starts meanwhile replaces it, and then lands somewhere else: that one must be followed.
+  const ownSeek = useRef<number | null>(null);
 
   const showCursor = useCallback(() => {
     const element = ref.current;
@@ -46,8 +48,8 @@ export function ReplayVideo({ video, timeline, cursor, exploring, onSelect }: Re
     if (indexForTime(timeline, element.currentTime) === cursor) return; // already on screen (e.g. while playing)
     const entry = timeline[cursor];
     if (entry?.time === null || entry === undefined) return;
-    seeking.current = true;
-    element.currentTime = entry.time + SHOW_AFTER;
+    ownSeek.current = entry.time + SHOW_AFTER;
+    element.currentTime = ownSeek.current;
   }, [timeline, cursor]);
 
   useEffect(showCursor, [showCursor]);
@@ -58,7 +60,7 @@ export function ReplayVideo({ video, timeline, cursor, exploring, onSelect }: Re
 
   const follow = () => {
     const element = ref.current;
-    if (!element || exploring || seeking.current) return;
+    if (!element || exploring || ownSeek.current !== null) return;
     const index = indexForTime(timeline, element.currentTime);
     if (index !== cursor) onSelect(index);
   };
@@ -74,8 +76,13 @@ export function ReplayVideo({ video, timeline, cursor, exploring, onSelect }: Re
         preload="auto"
         onLoadedMetadata={showCursor}
         onSeeked={() => {
-          if (seeking.current) seeking.current = false;
-          else follow();
+          const target = ownSeek.current;
+          ownSeek.current = null;
+          const landed = ref.current?.currentTime ?? 0;
+          // Our own seek landed on the position it was for: nothing to follow. Anywhere else, the
+          // person scrubbed meanwhile (one "seeked" event covers both seeks), so follow them.
+          if (target !== null && indexForTime(timeline, landed) === indexForTime(timeline, target)) return;
+          follow();
         }}
         onTimeUpdate={() => {
           if (!ref.current?.paused) follow();

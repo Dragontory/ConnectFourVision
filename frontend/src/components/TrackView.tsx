@@ -249,7 +249,7 @@ export function TrackView({ active, onOpenInPlay }: TrackViewProps) {
   };
 
   const openDemo = async () => {
-    setBusy("Preparing the demo recording (about 20 seconds the first time)…");
+    setBusy("Preparing the demo recording (under a minute the first time)…");
     setError(null);
     try {
       const blob = await api.demoVideo();

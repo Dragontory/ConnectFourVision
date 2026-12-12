@@ -236,6 +236,7 @@ def test_new_games_start_from_an_empty_board(client):
     assert client.post("/api/game/coach-example").json()["origin"] == "coach_example"
 
 
+@pytest.mark.synthetic
 def test_sample_photo_is_a_jpeg_of_the_synthetic_board(client):
     response = client.get("/api/vision/sample-photo")
     assert response.status_code == 200
@@ -244,6 +245,7 @@ def test_sample_photo_is_a_jpeg_of_the_synthetic_board(client):
     assert image.shape == (960, 1280, 3)
 
 
+@pytest.mark.synthetic
 def test_photo_to_coach_end_to_end(client):
     """Read the synthetic sample photo, fix the glare cell, accept it, ask the coach."""
     corners = synthetic.sample_photo().corners
@@ -357,6 +359,7 @@ def test_bad_photo_requests_are_rejected(client, body, message):
         assert message in response.json()["detail"]
 
 
+@pytest.mark.synthetic
 def test_corners_in_the_wrong_order_are_explained(client):
     tl, tr, br, bl = synthetic.sample_photo().corners
     response = client.post("/api/vision/read", json={"image": photo_data_url(), "corners": [tl, bl, br, tr]})
@@ -400,6 +403,7 @@ def test_tracking_is_idle_until_started(client):
     assert "Calibrate first" in response.json()["detail"]
 
 
+@pytest.mark.synthetic
 def test_tracking_a_recording_through_the_api(client):
     state = start_tracking(client)
     assert state["status"] == "waiting"
@@ -431,6 +435,7 @@ def test_tracking_a_recording_through_the_api(client):
     assert game["origin"] == "tracked" and game["first_move_number"] == 4
 
 
+@pytest.mark.synthetic
 def test_frames_must_match_the_calibrated_size(client):
     start_tracking(client)
     frame = next(TRACK_SEQUENCE.frames())
@@ -448,6 +453,7 @@ def test_bad_calibration_is_explained(client):
     assert response.status_code == 422 and "anticlockwise" in response.json()["detail"]
 
 
+@pytest.mark.synthetic
 def test_pause_resume_recalibrate_and_resync(client):
     start_tracking(client)
     frames = list(TRACK_SEQUENCE.frames())[:4]  # the empty board at rest
@@ -479,6 +485,7 @@ def test_pause_resume_recalibrate_and_resync(client):
     assert state["game"]["current_player"] == "yellow"
 
 
+@pytest.mark.synthetic
 def test_demo_video_is_a_webm(client):
     response = client.get("/api/track/demo-video")
     assert response.status_code == 200

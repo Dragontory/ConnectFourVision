@@ -1,2 +1,6 @@
 # Store text with LF line endings in the repository; Git converts them on checkout.
 * text=auto
+
+# The README images are binary: never convert their line endings.
+*.png binary
+*.gif binary
